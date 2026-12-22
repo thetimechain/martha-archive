@@ -60,14 +60,14 @@
   --size-display:    2.75rem;  /* 44px — page openers */
   --size-h2:         1.75rem;  /* 28px — section titles */
   --size-h3:         1.25rem;  /* 20px — card titles */
-  --size-eyebrow:    0.75rem;  /* 12px — small caps */
+  --size-eyebrow:    0.875rem; /* 14px — small caps */
   --size-body:       1.0625rem;/* 17px — generous body */
-  --size-caption:    0.8125rem;/* 13px */
+  --size-caption:    0.875rem; /* 14px */
   --size-dropcap:    4.5rem;
 
   /* ─── Letterspacing ─── */
   --track-display: 0.18em;
-  --track-eyebrow: 0.22em;
+  --track-eyebrow: 0.12em;
   --track-caps:    0.14em;
   --track-body:    0.005em;
 
