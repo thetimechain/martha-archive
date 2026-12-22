@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { arrangeYear } from "../../src/db/pages/calendar.js";
+import { describe, expect, it, vi } from "vitest";
+
+// The module opens its client on import; nothing here connects.
+vi.hoisted(() => { process.env.DATABASE_URL ??= process.env.DATABASE_URL_UNPOOLED ??= "postgres://nobody@127.0.0.1:1/none"; });
+const { arrangeYear } = await import("../../src/db/pages/calendar.js");
 
 const row = (id: string, precision: string, date: string | null, more = {}) => ({
   id, title: id, show_slug: "from-marthas-kitchen", show_name: "From Martha's Kitchen", air_date: date, air_year: 2003, air_precision: precision, photo_url: null, grade: "single", is_placeholder: false, ...more,
