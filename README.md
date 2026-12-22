@@ -124,6 +124,7 @@ After a deploy that changes how records are matched or graded, run the compiled 
 fly ssh console --app martha -C "node dist/import/rematch.js"
 fly ssh console --app martha -C "node dist/import/rematch.js --apply"
 fly ssh console --app martha -C "node dist/import/regrade.js"
+fly apps restart martha   # pages keep counts and the search index in memory
 ```
 
 Then check the live site: `BASE_URL=https://martha.fly.dev pnpm test:ops` and `test:a11y`. To go back, `fly releases --app martha --image` lists earlier images for `fly deploy --image`.
