@@ -88,7 +88,7 @@ homeRoute.get("/", async (c) => {
         <section class="opening" aria-labelledby="opening">
           <div class="opening__text">
             <h1 id="opening">Martha Stewart on television, episode by episode</h1>
-            <p class="opening__lede">{summary}. Look by guest, by place or by dish.</p>
+            <p class="opening__lede">{summary}.</p>
             <SearchForm id="home-q" class="opening__search" placeholder="A dish, a guest, a place" />
             <ul class="chips" aria-label="Topics to begin with">
               {topics.chosen.map((t) => (
