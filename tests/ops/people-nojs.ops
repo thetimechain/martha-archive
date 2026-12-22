@@ -1,0 +1,13 @@
+# @nojs
+# @mobile
+# The directories are complete lists of links before any script runs.
+goto /people
+expect hidden css:#find-name
+expect count .dir-row >=200
+expect no-overflow
+goto /places
+expect hidden css:#find-name
+expect count .dir-row >=150
+expect no-overflow
+goto /places/map
+expect text The map needs JavaScript

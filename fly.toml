@@ -7,7 +7,6 @@ primary_region = "ord"
   PORT = "8080"
   NODE_ENV = "production"
   LOG_LEVEL = "info"
-  RUN_MIGRATIONS = "1"
   DATA_DIR = "/app/data"
 
 [http_service]
@@ -15,13 +14,13 @@ primary_region = "ord"
   force_https = true
   auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes = ["app"]
 
   [[http_service.checks]]
     interval = "30s"
     timeout = "5s"
-    grace_period = "10s"
+    grace_period = "20s"
     method = "GET"
     path = "/health"
 
@@ -31,4 +30,6 @@ primary_region = "ord"
   cpus = 1
 
 [deploy]
+  # Runs once, before any machine is replaced. If it fails, the release stops.
+  release_command = "node dist/db/migrate.js"
   strategy = "rolling"

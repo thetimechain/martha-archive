@@ -1,0 +1,14 @@
+# @mobile
+# Filters are one closed disclosure and the list starts in the first screen.
+goto /episodes?q=cake
+expect hidden css:.filters__body
+expect visible css:.ep-row
+expect no-overflow
+tap css:.filters > summary
+expect visible css:.filters__body
+expect no-overflow
+goto /
+expect url /
+expect visible css:.opening__photo img
+expect no-overflow
+expect no-errors

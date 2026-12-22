@@ -1,300 +1,398 @@
 import { Hono } from "hono";
+import type { FC } from "hono/jsx";
 import { Layout } from "../views/components/Layout.js";
-import { fetchEpisodeDetail, fetchLastImport, fetchRowCounts } from "../db/queries.js";
-import { formatDate } from "../views/components/EpisodeCard.js";
-import { copy } from "../copy.js";
-import { canonical, siteHost, tvEpisodeJsonLd, breadcrumbsJsonLd } from "../lib/seo.js";
-import { decorateShorthandSafe } from "../lib/shorthand.js";
-import { GENERATED_TEXT, GRADE_LABEL, GRADE_TEXT, YEAR_ONLY_TEXT, gradeOf, segments as segmentsOf, type Grade } from "../lib/honesty.js";
+import { Breadcrumbs, type Crumb } from "../views/components/Breadcrumbs.js";
+import { EpisodeCard, EpisodeList, formatDate } from "../views/components/EpisodeCard.js";
+import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
+import { fetchEpisodePage, type EpisodePage } from "../db/pages/episode.js";
+import { plural, seasonHref, type IndexedEpisode } from "../db/pages/browse.js";
+import { breadcrumbsJsonLd, canonical, siteHost, tvEpisodeJsonLd } from "../lib/seo.js";
+import { GRADE_LABEL, MONTH_ONLY_TEXT, YEAR_ONLY_TEXT, gradeOf, gradeText } from "../lib/honesty.js";
+import { MERGED_EPISODES } from "../lib/merged-episodes.js";
 
 export const episodeDetailRoute = new Hono();
 
-function truncate(s: string | null | undefined, n: number): string {
-  if (!s) return "";
-  if (s.length <= n) return s;
-  const cut = s.slice(0, n);
-  const lastSp = cut.lastIndexOf(" ");
-  return (lastSp > 40 ? cut.slice(0, lastSp) : cut).trimEnd() + "…";
+const SOURCE_NAMES: [RegExp, string][] = [
+  [/(^|\.)imdb\.com$/, "IMDb"],
+  [/(^|\.)marthastewart\.tv$/, "marthastewart.tv"],
+  [/(^|\.)wikipedia\.org$/, "Wikipedia"],
+  [/(^|\.)thetvdb\.com$/, "TheTVDB"],
+  [/(^|\.)tvguide\.com$/, "TV Guide"],
+  [/(^|\.)pbs\.org$/, "PBS"],
+  [/(^|\.)metacritic\.com$/, "Metacritic"],
+  [/(^|\.)roku\.com$/, "The Roku Channel"],
+  [/(^|\.)hgtv\.com$/, "HGTV"],
+  [/(^|\.)rottentomatoes\.com$/, "Rotten Tomatoes"],
+  [/(^|\.)kpbs\.org$/, "KPBS"],
+  [/(^|\.)yidio\.com$/, "Yidio"],
+  [/(^|\.)primevideo\.com$/, "Prime Video"],
+  [/(^|\.)themarthablog\.com$/, "The Martha Blog"],
+  [/(^|\.)openvault\.wgbh\.org$/, "GBH Open Vault"],
+  [/(^|\.)tcm\.com$/, "TCM"],
+];
+
+/** One link for each site, named the way the site names itself. */
+function sourceLinks(urls: string[] | null): { name: string; href: string }[] {
+  const out = new Map<string, string>();
+  for (const href of urls ?? []) {
+    let host: string;
+    try {
+      host = new URL(href).hostname;
+    } catch {
+      continue;
+    }
+    const name = SOURCE_NAMES.find(([re]) => re.test(host))?.[1] ?? host.replace(/^www\./, "");
+    if (!out.has(name)) out.set(name, href);
+  }
+  return [...out].map(([name, href]) => ({ name, href }));
 }
+
+const STREAMING: Record<string, string | null> = { "Amazon Prime Video": "Prime Video", "discoveryplus.com": "Discovery+", "Streaming unavailable": null };
+const streamingNames = (list: string[] | null) => [...new Set((list ?? []).flatMap((s) => (s in STREAMING ? (STREAMING[s] ?? []) : s)))];
+
+const NETWORK: Record<string, string> = {
+  "Syndicated (NBC)": "Syndicated, from NBC",
+  "Syndicated / CBS": "Syndicated and CBS",
+  "PBS / Hallmark Channel": "PBS and Hallmark Channel",
+};
+
+function truncate(s: string, n: number): string {
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).replace(/[\s,;:]+$/, "")}…`;
+}
+
+function describe(p: EpisodePage, date: string): string {
+  if (p.synopsis) return truncate(p.synopsis, 200);
+  const from = `${p.ep.show_name}, ${date}`;
+  if (p.segments.length) return truncate(`${from}. In this episode: ${p.segments.map((s) => s.title).join("; ")}.`, 200);
+  const names = p.mentions.slice(0, 3).map((m) => m.name);
+  return `“${p.title}”, an episode of ${from}${names.length ? `, with ${names.join(", ")}` : ""}. Air date, network, sources and the episodes around it.`;
+}
+
+const VIDEO_TEXT = {
+  this: { button: "Watch on marthastewart.tv", caption: null },
+  "same-date": {
+    button: "Watch on marthastewart.tv",
+    caption: "From the video marthastewart.tv files under this air date. The segments it lists are different, so it may be another program.",
+  },
+  related: { button: "Watch a related video on marthastewart.tv", caption: "From a related video on marthastewart.tv, not from this broadcast." },
+} as const;
+
+const Neighbour: FC<{ episode: IndexedEpisode | null; from: number | null; rel: "prev" | "next" }> = ({ episode: e, from, rel }) =>
+  e ? (
+    <a class={`turn turn--${rel}`} href={`/episodes/${e.id}`} rel={rel}>
+      <span class="turn__way">
+        {rel === "prev" ? "Previous" : "Next"}
+        {e.season !== null && e.season !== from && `, season ${e.season}`}
+      </span>
+      <span class="turn__title">{e.card.title}</span>
+      <span class="turn__date">
+        {formatDate(e.card.airDate, e.card.airYear, e.card.airPrecision)}
+        {e.card.inferred && ", inferred"}
+      </span>
+    </a>
+  ) : (
+    <span></span>
+  );
 
 episodeDetailRoute.get("/episodes/:id", async (c) => {
   const id = c.req.param("id");
-  const detail = await fetchEpisodeDetail(id);
-  if (!detail) return c.notFound();
-  const { ep, show, guests, recipes, topics, themes, tags, segments, entities, prev, next, disputedWith } = detail;
-  const grade: Grade = ep.grade ?? gradeOf({ confidence: ep.confidence, singleSource: ep.singleSource, isPlaceholder: !!ep.isPlaceholder });
-  const numbered = ep.season !== null && ep.episodeNumber !== null && !ep.isPlaceholder;
-  const yearOnly = ep.airPrecision === "year";
-  const listed = ep.synopsisGenerated ? segmentsOf(ep.sourceTitle ?? ep.title) : [];
-  const [lastImport, counts] = await Promise.all([fetchLastImport(), fetchRowCounts()]);
-  const date = formatDate(ep.airDate as any, ep.airYear, ep.airPrecision);
-  const ogTitle = `${show?.name ?? "Episode"}${numbered ? `, S${ep.season}E${ep.episodeNumber}` : ""} — "${ep.title}"`;
+  if (Object.hasOwn(MERGED_EPISODES, id)) return c.redirect(`/episodes/${MERGED_EPISODES[id]}`, 301);
+  const [page, lastImport, counts] = await Promise.all([fetchEpisodePage(id), fetchLastImport(), fetchRowCounts()]);
+  if (!page) return c.notFound();
+
+  const { ep } = page;
+  const grade = ep.grade ?? gradeOf({ confidence: ep.confidence, singleSource: ep.single_source, isPlaceholder: ep.is_placeholder });
+  const inferred = grade === "inferred";
+  const yearOnly = ep.air_precision === "year";
+  const monthOnly = ep.air_precision === "month";
+  const date = formatDate(ep.air_date, ep.air_year, ep.air_precision);
+  const fromVideo = ep.provenance !== "seed";
+  const numbered = ep.season !== null && ep.episode_number !== null && !ep.is_placeholder && !fromVideo;
+  const inSeason = ep.season === null ? null : seasonHref(ep.show_slug, ep.season);
   const url = canonical(`/episodes/${ep.id}`);
-  const epLd = tvEpisodeJsonLd({
-    id: ep.id,
-    title: ep.title,
-    description: truncate(ep.description, 500),
-    air_date: ep.isPlaceholder || yearOnly ? null : ((ep as any).airDate as any),
-    air_year: ep.airYear ?? null,
-    season: ep.season ?? null,
-    episode_number: numbered ? ep.episodeNumber : null,
-    runtime_minutes: ep.runtimeMinutes ?? null,
-    photo_url: (ep as any).photo_url ?? null,
-    show_name: show?.name ?? null,
-    show_slug: show?.slug ?? null,
-    guests: guests.map((g: any) => g.name).slice(0, 20),
-  });
-  const crumbs = breadcrumbsJsonLd([
-    { name: "Archive", url: siteHost() },
-    ...(show ? [{ name: show.name, url: canonical(`/shows/${show.slug}`) }] : []),
-    { name: ep.title, url },
-  ]);
+  const image = ep.photo_url ? canonical(ep.photo_url) : null;
+  const description = ep.is_placeholder
+    ? `A weekday broadcast of ${ep.show_name}, placed at ${date} by the season’s calendar. Its title and contents have not been found.`
+    : describe(page, inferred ? `${date} (inferred)` : date);
+  const crumbs: Crumb[] = [
+    { label: "Shows", href: "/shows" },
+    { label: ep.show_name, href: `/shows/${ep.show_slug}` },
+    ...(inSeason ? [{ label: `Season ${ep.season}`, href: inSeason }] : []),
+    { label: numbered ? `Episode ${ep.episode_number}` : ep.is_placeholder ? "Untitled broadcast" : page.numberOnly ? page.title.replace(/^.*, p/, "P") : page.title },
+  ];
+  const layout = {
+    section: "episodes" as const,
+    styles: ["episode"],
+    canonical: url,
+    description,
+    footerMeta: { lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? 0 },
+  };
+
+  if (ep.is_placeholder)
+    return c.html(
+      <Layout {...layout} title={`${page.title}, ${ep.show_name}`} noindex>
+        <div class="page episode" data-show={ep.show_slug}>
+          <Breadcrumbs items={crumbs} />
+          <header class="episode__head">
+            <h1>{page.title}</h1>
+          </header>
+          <p class="episode__notice">
+            <strong>{GRADE_LABEL.inferred}.</strong> {gradeText(grade, true)}{" "}
+            <a href="/gaps">What is missing, and why</a>
+          </p>
+          {page.more.length > 0 && (
+            <section class="block">
+              <div class="block__head">
+                <h2>Titled episodes from around this date</h2>
+                <a href={`/shows/${ep.show_slug}`}>About the show</a>
+              </div>
+              <EpisodeList episodes={page.more.map((e) => e.card)} showName={false} />
+            </section>
+          )}
+        </div>
+      </Layout>,
+    );
+
+  const video = page.video ? VIDEO_TEXT[page.video] : null;
+  // One length for each page: the video's, or the listing's when no video of this broadcast is known.
+  const videoMinutes = page.video && page.video !== "related" && ep.video_seconds ? Math.max(1, Math.round(ep.video_seconds / 60)) : null;
+  const listedMinutes = videoMinutes || fromVideo ? null : ep.runtime_minutes;
+  const watch = video && ep.watch_url && (
+    <p class="episode__watch">
+      <a class={`button${page.video === "this" ? "" : " button--quiet"}`} href={ep.watch_url} rel="noreferrer">
+        {video.button}
+      </a>
+      {videoMinutes && <span class="episode__length">{videoMinutes}-minute video</span>}
+    </p>
+  );
+  const streaming = streamingNames(ep.streaming).filter((s) => s !== "marthastewart.tv");
+  const sources = sourceLinks(ep.sources);
+  const network = ep.network && (NETWORK[ep.network] ?? ep.network);
+  const seen = ["this", "same-date"].includes(page.video ?? "") ? "the video" : "a related video";
 
   return c.html(
     <Layout
-      title={ogTitle}
-      description={truncate(ep.description, 200)}
-      canonical={url}
-      og={{
-        title: ogTitle,
-        description: truncate(ep.description, 200),
-        url,
-        type: "video.episode",
-        image: (ep as any).photo_url ?? undefined,
-      }}
-      jsonLd={[epLd, crumbs]}
-      footerMeta={{ lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? 0 }}
+      {...layout}
+      title={[truncate(page.title, 90), page.sharedTitle && (numbered ? `season ${ep.season}, episode ${ep.episode_number}` : date), ep.show_name].filter(Boolean).join(", ")}
+      og={{ title: `${page.title}, ${ep.show_name}`, description, url, type: "video.episode", image: image ?? undefined }}
+      jsonLd={[
+        tvEpisodeJsonLd({
+          id: ep.id,
+          title: page.title,
+          description,
+          air_date: yearOnly || inferred ? null : monthOnly ? ep.air_date?.slice(0, 7) : ep.air_date,
+          air_year: ep.air_year,
+          season: ep.season,
+          episode_number: numbered ? ep.episode_number : null,
+          runtime_minutes: page.video === "this" && videoMinutes ? videoMinutes : listedMinutes,
+          photo_url: page.video === "this" ? image : null,
+          show_name: ep.show_name,
+          show_slug: ep.show_slug,
+          guests: page.mentions.filter((m) => m.href.startsWith("/people/")).map((m) => m.name),
+        }),
+        breadcrumbsJsonLd([
+          { name: "Archive", url: siteHost() },
+          ...crumbs.slice(0, -1).map((x) => ({ name: x.label, url: canonical(x.href!) })),
+          { name: page.title, url },
+        ]),
+      ]}
     >
-      <article class="episode-detail page page--prose">
-        {(ep as any).photo_url && (
-          <figure class="episode-detail__hero" style="margin:0 0 var(--space-3);">
-            <img
-              src={(ep as any).photo_url}
-              alt={ep.title}
-              loading="eager"
-              decoding="async"
-              style="width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;background:var(--bedford-gray);"
-            />
-            {((ep as any).mst_match_score ?? "").includes("title_cross_season") && (
-              <figcaption class="caption" style="margin-top:var(--space-1);">
-                Photograph from a related segment on marthastewart.tv (not the exact broadcast).
-              </figcaption>
+      <article class="page episode" data-show={ep.show_slug}>
+        <Breadcrumbs items={crumbs} />
+        <div class="episode__columns">
+          <div class="episode__main">
+            {ep.photo_url && (
+              <figure class="episode__photo">
+                <img src={ep.photo_url} alt={`A still from ${seen} of ${page.title}`} width={640} height={360} fetchpriority="high" decoding="async" />
+                {video?.caption && <figcaption>{video.caption}</figcaption>}
+              </figure>
             )}
-          </figure>
-        )}
-        <p class="eyebrow">
-          {show ? <a href={`/shows/${show.slug}`} style="text-decoration:none;">{show.name}</a> : "Episode"}
-          {numbered && (
-            <>
-              {" "}· Season {ep.season}, Episode {ep.episodeNumber}
-            </>
-          )}
-          {ep.isPlaceholder && ep.season !== null && <> · Season {ep.season}</>}
-        </p>
-        <h1 class="serif-title">{ep.title}</h1>
-        <p class="air-date italic">{date}{ep.isPlaceholder ? ", inferred" : ""}</p>
-        {yearOnly && <p class="caption">{YEAR_ONLY_TEXT}</p>}
-        {ep.isPlaceholder && (
-          <p class="notice">
-            {GRADE_TEXT.inferred} <a href="/gaps">Read what is missing and why.</a>
-          </p>
-        )}
-        {ep.description && <p class="description" dangerouslySetInnerHTML={decorateShorthandSafe(ep.description)}></p>}
-        {listed.length > 0 && (
-          <>
-            <p class="caption">{GENERATED_TEXT}</p>
-            <ol class="segment-list">
-              {listed.map((s) => (
-                <li>{s}</li>
-              ))}
-            </ol>
-          </>
-        )}
-        {(ep as any).mst_canonical_url && (
-          <p class="caption" style="margin-top:var(--space-2);">
-            {((ep as any).provenance === "marthastewart-tv") ? (
-              <>
-                <span class="confidence-badge confidence-badge--inferred" style="margin-right:var(--space-2);">
-                  via marthastewart.tv
-                </span>
-                <a href={(ep as any).mst_canonical_url} rel="noreferrer" target="_blank" style="text-decoration:underline;">
-                  Watch on marthastewart.tv →
-                </a>
-              </>
-            ) : (
-              <>
-                Watch on{" "}
-                <a href={(ep as any).mst_canonical_url} rel="noreferrer" target="_blank" style="text-decoration:underline;">
-                  marthastewart.tv →
-                </a>
-              </>
+            <header class={`episode__head${ep.photo_url ? "" : " episode__head--type"}`}>
+              <h1 class={page.title.length > 70 ? "episode__title--long" : undefined}>{page.title}</h1>
+              <p class="episode__date">
+                {date}
+                {inferred && ", inferred"}
+              </p>
+              {yearOnly && !fromVideo && <p class="episode__aside-note">{YEAR_ONLY_TEXT}</p>}
+              {monthOnly && <p class="episode__aside-note">{MONTH_ONLY_TEXT}</p>}
+              {fromVideo && (
+                <p class="episode__aside-note">
+                  {page.numberOnly ? "marthastewart.tv lists this program by number; its title is not on record. " : ""}
+                  {yearOnly ? "The year comes from the season it belongs to; the day it aired is not on record." : "The date is inferred from its program number."}
+                </p>
+              )}
+            </header>
+            {watch}
+            {page.synopsis && <p class="episode__synopsis">{page.synopsis}</p>}
+
+            {page.segments.length > 0 && (
+              <section class="episode__section">
+                <h2>In this episode</h2>
+                <ol class="segments">
+                  {page.segments.map((s) => (
+                    <li>
+                      {s.title}
+                      {s.label && s.label.toLowerCase() !== s.title.toLowerCase() && <span class="segments__label">{s.label}</span>}
+                    </li>
+                  ))}
+                </ol>
+                {page.segmentsFromTitle && <p class="episode__aside-note">No synopsis is on record. The segments are named in the episode’s title.</p>}
+              </section>
             )}
-          </p>
-        )}
-        {ep.network && (
-          <p class="caption">
-            Network: {ep.network}
-            {ep.streaming && ep.streaming.length > 0 && <> · Streaming: {ep.streaming.join(", ")}</>}
-            {ep.runtimeMinutes ? <> · {ep.runtimeMinutes} min</> : null}
-          </p>
+
+            {page.recipes.length > 0 && (
+              <section class="episode__section">
+                <h2>Recipes and projects</h2>
+                <ul class="plain">
+                  {page.recipes.map((r) => (
+                    <li>
+                      {r.name}
+                      {r.note && <span class="plain__note">{r.note}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {page.mentions.length > 0 && (
+              <section class="episode__section">
+                <h2>People and places</h2>
+                <ul class="mentions">
+                  {page.mentions.map((m) => (
+                    <li>
+                      <a href={m.href}>
+                        <span class="mentions__name">{m.name}</span>
+                        {m.note && <span class="mentions__note">{m.note}</span>}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+
+          <aside class="episode__aside" aria-label="About this record">
+            <dl class="facts">
+              <div>
+                <dt>Show</dt>
+                <dd>
+                  <a href={`/shows/${ep.show_slug}`}>{ep.show_name}</a>
+                </dd>
+              </div>
+              {inSeason && (
+                <div>
+                  <dt>Season</dt>
+                  <dd>
+                    <a href={inSeason}>Season {ep.season}</a>
+                    {numbered && `, episode ${ep.episode_number}`}
+                  </dd>
+                </div>
+              )}
+              {network && (
+                <div>
+                  <dt>Network</dt>
+                  <dd>{network}</dd>
+                </div>
+              )}
+              {listedMinutes && (
+                <div>
+                  <dt>Runtime</dt>
+                  <dd>{plural(listedMinutes, "minute")}</dd>
+                </div>
+              )}
+              {streaming.length > 0 && (
+                <div>
+                  <dt>Streaming, when recorded</dt>
+                  <dd>{streaming.join(", ")}</dd>
+                </div>
+              )}
+            </dl>
+
+            {page.topics.length > 0 && (
+              <section>
+                <h2>Topics</h2>
+                <ul class="chips">
+                  {page.topics.map((t) => (
+                    <li>
+                      <a class="chip" href={t.href}>
+                        {t.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {page.collections.length > 0 && (
+              <section>
+                <h2>In these collections</h2>
+                <ul class="links">
+                  {page.collections.map((col) => (
+                    <li>
+                      <a href={`/collections/${col.slug}`}>{col.name}</a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <section>
+              <h2>The record</h2>
+              <p>
+                <strong>{GRADE_LABEL[grade]}.</strong>{" "}
+                {gradeText(grade, false)}
+              </p>
+              {(ep.disputed ?? []).length > 0 && (
+                <p>
+                  Another record also claims Season {ep.season}, Episode {ep.episode_number}:{" "}
+                  {ep.disputed!.map((d, i) => (
+                    <>
+                      {i > 0 && ", "}
+                      <a href={`/episodes/${d.id}`}>{d.title}</a>
+                    </>
+                  ))}
+                  . The sources disagree, and both are kept.
+                </p>
+              )}
+              {sources.length > 0 && (
+                <p>
+                  {sources.length === 1 ? "Source" : "Sources"}:{" "}
+                  {sources.map((s, i) => (
+                    <>
+                      {i > 0 && ", "}
+                      <a href={s.href} rel="noreferrer">
+                        {s.name}
+                      </a>
+                    </>
+                  ))}
+                </p>
+              )}
+            </section>
+          </aside>
+        </div>
+
+        {(page.previous || page.next) && (
+          <nav class="turns" aria-label="Previous and next episode">
+            <Neighbour episode={page.previous} from={ep.season} rel="prev" />
+            <Neighbour episode={page.next} from={ep.season} rel="next" />
+          </nav>
         )}
 
-        {recipes.length > 0 && (
-          <section>
-            <h2>{copy.recipes}</h2>
-            <ul>
-              {recipes.map((r) => (
-                <li>
-                  {r.name}
-                  {r.note && <span class="item-note">— {r.note}</span>}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {guests.length > 0 && (
-          <section>
-            <h2>{copy.guests}</h2>
-            <ul>
-              {guests.map((g) => (
-                <li>
-                  <a href={`/episodes?guest=${encodeURIComponent(g.name)}`} style="text-decoration:none;">{g.name}</a>
-                  {g.role && <span class="item-note">— {g.role}</span>}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {entities.length > 0 && (
-          <section>
-            <h2>People &amp; places in this episode</h2>
-            <ul>
-              {entities.map((e) => (
-                <li>
-                  <a href={`/${e.entity_type === "person" ? "people" : "places"}/${e.slug}`} style="text-decoration:none;">{e.name}</a>
-                  {e.context && <span class="item-note">— “{e.context}”</span>}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {topics.length > 0 && (
-          <section>
-            <h2>{copy.topics}</h2>
-            <ul>
-              {topics.map((t) => (
-                <li>
-                  <a href={`/episodes?topic=${encodeURIComponent(t.topic)}`} style="text-decoration:none;">{t.topic}</a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {themes.length > 0 && (
-          <section>
-            <h2>{copy.themes}</h2>
-            <ul>
-              {themes.map((t) => (
-                <li>
-                  <a href={`/episodes?theme=${encodeURIComponent(t.theme)}`} style="text-decoration:none;">{t.theme}</a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {tags.length > 0 && (
-          <section>
-            <h2>{copy.tags}</h2>
-            <p>
-              {tags.map((t, i) => (
-                <>
-                  <a href={`/episodes?tag=${encodeURIComponent(t.tag)}`} style="text-decoration:none;font-style:italic;color: var(--text-secondary);">
-                    {t.tag}
-                  </a>
-                  {i < tags.length - 1 ? "  ·  " : ""}
-                </>
-              ))}
-            </p>
-          </section>
-        )}
-
-        {segments.length > 0 && (
-          <section>
-            <h2>{copy.segments}</h2>
-            <div class="segment-grid">
-              {segments.map((s) => (
-                <article class="segment">
-                  <span class="numeral">{(s.position + 1).toString().padStart(2, "0")}</span>
-                  {s.kind && <span class="kind">{s.kind}</span>}
-                  <span class="title" dangerouslySetInnerHTML={decorateShorthandSafe(s.title)}></span>
-                  {s.description && <p class="caption" dangerouslySetInnerHTML={decorateShorthandSafe(s.description)}></p>}
-                </article>
+        {page.more.length > 0 && (
+          <section class="block">
+            <div class="block__head">
+              <h2>{ep.season === null ? `More ${ep.show_name.toLowerCase()}` : "More from this season"}</h2>
+              <a href={inSeason ?? `/shows/${ep.show_slug}`}>{ep.season === null ? "All of them" : `All of season ${ep.season}`}</a>
+            </div>
+            <div class="ep-grid episode__more">
+              {page.more.map((e) => (
+                <EpisodeCard episode={e.card} showName={false} />
               ))}
             </div>
           </section>
         )}
-
-        {ep.sources && ep.sources.length > 0 && (
-          <section>
-            <h2>{copy.sources}</h2>
-            <ul class="sources">
-              {ep.sources.map((src: string) => (
-                <li>
-                  <a href={src} rel="noreferrer">{src}</a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        <section class="record" aria-labelledby="record-title">
-          <h2 id="record-title">The record</h2>
-          <p>
-            <span class={`confidence-badge confidence-badge--${grade}`}>{GRADE_LABEL[grade]}</span> {GRADE_TEXT[grade]}
-          </p>
-          {disputedWith.length > 0 && (
-            <p class="caption">
-              Another record also claims Season {ep.season}, Episode {ep.episodeNumber}:{" "}
-              {disputedWith.map((d: { id: string; title: string }, i: number) => (
-                <>
-                  {i > 0 && ", "}
-                  <a href={`/episodes/${d.id}`}>{d.title}</a>
-                </>
-              ))}
-              . The sources disagree, and both are kept.
-            </p>
-          )}
-        </section>
-
-        <nav class="prev-next" aria-label="Episode navigation">
-          {prev ? (
-            <a href={`/episodes/${prev.id}`}>
-              <span class="nav-direction">{copy.prev}</span>
-              <span>{prev.title}</span>
-            </a>
-          ) : (
-            <span class="placeholder">
-              <span class="nav-direction">{copy.prev}</span>
-              <span class="caption">—</span>
-            </span>
-          )}
-          {next ? (
-            <a href={`/episodes/${next.id}`} style="text-align:right;">
-              <span class="nav-direction">{copy.next}</span>
-              <span>{next.title}</span>
-            </a>
-          ) : (
-            <span class="placeholder" style="text-align:right;">
-              <span class="nav-direction">{copy.next}</span>
-              <span class="caption">—</span>
-            </span>
-          )}
-        </nav>
       </article>
     </Layout>,
   );

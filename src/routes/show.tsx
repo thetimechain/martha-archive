@@ -1,177 +1,276 @@
 import { Hono } from "hono";
+import type { FC } from "hono/jsx";
 import { Layout } from "../views/components/Layout.js";
-import { EpisodeCard } from "../views/components/EpisodeCard.js";
+import { PageHead } from "../views/components/Breadcrumbs.js";
+import { EpisodeList } from "../views/components/EpisodeCard.js";
 import {
-  fetchShowBySlug,
-  fetchShowSeasons,
-  fetchEpisodePage,
-  fetchNotableEpisodes,
-  fetchLastImport,
-  fetchRowCounts,
-  fetchShowCoverage,
-} from "../db/queries.js";
-import { parseEpisodeQuery } from "../lib/query.js";
-import { canonical, siteHost, tvSeriesJsonLd, breadcrumbsJsonLd } from "../lib/seo.js";
+  fetchBrowse,
+  fetchSeasons,
+  fetchShowSummaries,
+  fetchStartingPoints,
+  fetchWholeShow,
+  plural,
+  seasonHref,
+  showTopics,
+  showYears,
+  tally,
+  years,
+  type SeasonSummary,
+  type ShowSummary,
+} from "../db/pages/browse.js";
+import { SHOW_TEXT } from "../db/pages/show-text.js";
+import { fetchDirectory } from "../db/pages/people.js";
+import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
+import { breadcrumbsJsonLd, canonical, itemListJsonLd, siteHost, tvSeriesJsonLd } from "../lib/seo.js";
 
 export const showRoute = new Hono();
 
+/** A show this short is listed whole on its own page. */
+const LISTED_WHOLE = 20;
+
+const networkOf = (s: ShowSummary) => SHOW_TEXT[s.slug]?.network ?? s.network;
+const n = (x: number) => x.toLocaleString("en-US");
+
 showRoute.get("/shows", async (c) => {
-  return c.redirect("/", 302);
-});
-
-showRoute.get("/shows/:slug", async (c) => {
-  const slug = c.req.param("slug");
-  const show = await fetchShowBySlug(slug);
-  if (!show) return c.notFound();
-  const [seasonsRaw, notable, recent, lastImport, counts, coverage] = await Promise.all([
-    fetchShowSeasons(slug),
-    fetchNotableEpisodes(slug, 6),
-    fetchEpisodePage(parseEpisodeQuery({ show: slug, sort: "date-desc" })),
-    fetchLastImport(),
-    fetchRowCounts(),
-    fetchShowCoverage(),
-  ]);
-  const seasons = (seasonsRaw as any[]).map((r) => ({
-    season: Number(r.season),
-    seasonStart: r.season_start,
-    epCount: Number(r.ep_count),
-    documented: Number(r.documented),
-  }));
-
-  const totalEps = recent.total;
-  const cov = coverage.get(slug) ?? { titled: totalEps, placeholders: 0 };
-  const known = show.totalEpisodes ?? cov.titled;
-  const docPct = known ? Math.min(100, Math.round((cov.titled / known) * 100)) : 100;
-
-  const url = canonical(`/shows/${slug}`);
-  const seriesLd = tvSeriesJsonLd({
-    slug,
-    name: show.name,
-    description: show.description ?? undefined,
-    numberOfEpisodes: show.totalEpisodes ?? totalEps,
-    startYear: (show as any).startYear ?? undefined,
-    endYear: (show as any).endYear ?? undefined,
-  });
-  const crumbs = breadcrumbsJsonLd([
-    { name: "Archive", url: siteHost() },
-    { name: show.name, url },
-  ]);
+  const [shows, lastImport, counts] = await Promise.all([fetchShowSummaries(), fetchLastImport(), fetchRowCounts()]);
+  const url = canonical("/shows");
+  const first = Math.min(...shows.map((s) => s.first_year));
+  const last = Math.max(...shows.map((s) => s.last_year));
+  const total = shows.reduce((sum, s) => sum + s.entries - s.untitled, 0);
+  const description = `The ${shows.length} television programs Martha Stewart made between ${first} and ${last}, with years, networks, seasons and the number of episodes on record for each.`;
 
   return c.html(
     <Layout
-      title={`${show.name} — episode archive`}
-      description={show.description ?? `${show.name} episode archive.`}
+      title="Shows"
+      section="shows"
+      styles={["browse"]}
+      description={description}
       canonical={url}
-      og={{
-        title: `${show.name} — Episode Archive`,
-        description: show.description ?? `${show.name} episode archive — every episode, sorted.`,
-        url,
-        type: "video.tv_show",
-      }}
-      jsonLd={[seriesLd, crumbs]}
+      jsonLd={[
+        itemListJsonLd({ url, name: "Shows", items: shows.map((s) => ({ url: canonical(`/shows/${s.slug}`), name: s.name })) }),
+        breadcrumbsJsonLd([
+          { name: "Archive", url: siteHost() },
+          { name: "Shows", url },
+        ]),
+      ]}
+      footerMeta={{ lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? total }}
+    >
+      <div class="page">
+        <PageHead title="Shows" lede={`${shows.length} programs in ${last - first + 1} years, in the order they came to television.`} />
+        <ol class="shows">
+          {shows.map((s) => (
+            <li class="show-row" data-show={s.slug}>
+              <a href={`/shows/${s.slug}`}>
+                <span class="show-row__years">{showYears(s)}</span>
+                <span>
+                  <h2 class="show-row__name">{s.name}</h2>
+                  <p class="show-row__text">{SHOW_TEXT[s.slug]?.description[0]}</p>
+                </span>
+                <span class="show-row__facts">
+                  {s.photo_url && <img src={s.photo_url} alt="" width={640} height={360} decoding="async" />}
+                  <span>{networkOf(s)}</span>
+                  {s.seasons > 0 && <span>{plural(s.seasons, "season")}</span>}
+                  <span>{tally(s)}</span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </Layout>,
+  );
+});
+
+const Season: FC<{ show: string; season: SeasonSummary }> = ({ show, season: s }) => (
+    <li class={`season${s.photo_url ? "" : " season--type"}`}>
+      <a class="season__link" href={seasonHref(show, s.season)}>
+        {s.photo_url && <img src={s.photo_url} alt="" width={640} height={360} loading="lazy" decoding="async" />}
+        <span class="season__name">Season {s.season}</span>
+        <span class="season__meta">{years(s.first_year, s.last_year)}</span>
+        <span class="season__meta">{tally(s)}</span>
+      </a>
+      {s.collection && (
+        <a class="season__videos" href={`/collections/${s.collection}`}>
+          {plural(s.collection_items ?? 0, "video")}
+          <span class="visually-hidden"> from season {s.season}</span>
+        </a>
+      )}
+    </li>
+);
+
+/** What is on record, and what is not. */
+function countLine(s: ShowSummary): string {
+  if (s.untitled > 0)
+    return `${tally(s)}. The other ${n(s.untitled)} each stand for a weekday broadcast whose title has not been found; their dates are inferred from the season’s calendar.`;
+  if (s.numbered > 0) return `${tally(s)}. The other ${n(s.numbered)} are known only by a program number and a video on marthastewart.tv.`;
+  const missing = (s.total_episodes ?? 0) - s.entries;
+  if (missing > 0) return `${plural(s.entries, "episode")}, all with a title. The series is said to have run to about ${s.total_episodes}, so some ${missing} are still missing here.`;
+  return s.entries <= LISTED_WHOLE ? `${plural(s.entries, "episode")}, all listed below.` : `${plural(s.entries, "episode")}, every one with a title.`;
+}
+
+showRoute.get("/shows/:slug", async (c) => {
+  const slug = c.req.param("slug");
+  const [shows, seasons, browse, directory, starting, whole, lastImport, counts] = await Promise.all([
+    fetchShowSummaries(),
+    fetchSeasons(slug),
+    fetchBrowse(),
+    fetchDirectory(),
+    fetchStartingPoints(slug),
+    fetchWholeShow(slug, LISTED_WHOLE),
+    fetchLastImport(),
+    fetchRowCounts(),
+  ]);
+  const at = shows.findIndex((s) => s.slug === slug);
+  const show = shows[at];
+  if (!show) return c.notFound();
+
+  const text = SHOW_TEXT[slug]?.description.join(" ") ?? null;
+  const people = directory.people
+    .filter((p) => !p.tentative)
+    .map((p) => ({ person: p, count: p.episodes.filter((e) => e.showSlug === slug).length }))
+    .filter((x) => x.count >= (whole ? 1 : 2))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 12);
+  const topics = showTopics(browse, slug);
+  const url = canonical(`/shows/${slug}`);
+  const meta = [networkOf(show), showYears(show)].filter(Boolean).join(" · ");
+  const description = `${show.name}, ${showYears(show)}: ${tally(show)}. ${text ?? ""}`.trim();
+  const [before, after] = [shows[at - 1], shows[at + 1]];
+
+  return c.html(
+    <Layout
+      title={`${show.name}, ${showYears(show)}`}
+      section="shows"
+      styles={["browse", "hubs"]}
+      description={description}
+      canonical={url}
+      og={{ title: show.name, description, url, type: "video.tv_show", image: show.photo_url ? canonical(show.photo_url) : undefined }}
+      jsonLd={[
+        tvSeriesJsonLd({ slug, name: show.name, description: text ?? undefined, numberOfEpisodes: show.entries, startYear: show.first_year, endYear: show.last_year }),
+        breadcrumbsJsonLd([
+          { name: "Archive", url: siteHost() },
+          { name: "Shows", url: canonical("/shows") },
+          { name: show.name, url },
+        ]),
+      ]}
       footerMeta={{ lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? 0 }}
     >
-      <div class="page page--wide" style="padding-top:var(--space-4);">
-        <header class="show-hero">
-          <p class="meta">{show.network ?? ""} {show.yearsLabel ? `· ${show.yearsLabel}` : ""}</p>
-          <h1>{show.name}</h1>
-          {show.gapNote && <p class="lede">{show.gapNote}</p>}
-          <p class="caption" style="margin-top:var(--space-2);">
-            {cov.titled.toLocaleString()} titled episodes of {known.toLocaleString()} known broadcasts ·{" "}
-            <span class="completeness-bar" role="img" aria-label={`${docPct}% of known broadcasts have a title on record`}>
-              <span class="fill" style={`width:${docPct}%;`}></span>
-            </span>{" "}
-            {docPct}%
-          </p>
-          {cov.placeholders > 0 && (
-            <p class="caption">
-              Another {cov.placeholders.toLocaleString()} entries are placed by the season calendar, with dates inferred and content unknown
-              {cov.titled + cov.placeholders > known
-                ? `; together they overrun the known total by ${cov.titled + cov.placeholders - known}, so some inferred dates are wrong`
-                : ""}
-              .
-            </p>
-          )}
-        </header>
-
-        {seasons.length > 0 && (
-          <section>
-            <h2 class="display-smaller">Seasons</h2>
-            <table class="seasons-table">
-              <thead>
-                <tr>
-                  <th>Season</th>
-                  <th>Started</th>
-                  <th>Episodes</th>
-                  <th>Confirmed</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {seasons.map((s) => (
-                  <tr>
-                    <td>S{s.season}</td>
-                    <td>{s.seasonStart ?? "—"}</td>
-                    <td>{s.epCount}</td>
-                    <td>{s.documented}</td>
-                    <td>
-                      <a href={`/episodes?show=${slug}&season=${s.season}`}>Browse season {s.season} →</a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        )}
-
-        {notable.length > 0 && (
-          <section style="margin-top:var(--space-5);">
-            <p class="section-eyebrow">Notable</p>
-            <h2 class="display-smaller">A few to begin with</h2>
-            <div class="archive-grid" style="margin-top:var(--space-3);">
-              {(notable as any[]).slice(0, 3).map((e: any) => (
-                <EpisodeCard
-                  episode={{
-                    id: e.id,
-                    showName: show.name,
-                    title: e.title,
-                    airDate: e.air_date,
-                    airYear: e.air_year,
-                    airPrecision: e.air_precision,
-                    inferred: !!(e.is_placeholder ?? e.isPlaceholder),
-                    photoUrl: e.photo_url ?? null,
-                  }}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-
-        <section style="margin-top:var(--space-5);">
-          <p class="section-eyebrow">Recent</p>
-          <h2 class="display-smaller">All episodes</h2>
-          <div class="archive-grid" style="margin-top:var(--space-3);">
-            {recent.episodes.slice(0, 12).map((e: any) => (
-              <EpisodeCard
-                episode={{
-                  id: e.id,
-                  showName: show.name,
-                  title: e.title,
-                  airDate: e.air_date ?? e.airDate,
-                  airYear: e.air_year ?? e.airYear,
-                  airPrecision: e.air_precision ?? e.airPrecision,
-                  inferred: !!(e.is_placeholder ?? e.isPlaceholder),
-                  photoUrl: e.photo_url ?? e.photoUrl ?? null,
-                }}
-              />
-            ))}
-          </div>
-          <p style="margin-top:var(--space-3);">
-            <a href={`/episodes?show=${slug}`} class="smallcap-eyebrow" style="color:var(--body-text);">
-              See all {totalEps.toLocaleString()} →
+      <div class="page" data-show={slug}>
+        <PageHead crumbs={[{ label: "Shows", href: "/shows" }, { label: show.name }]} title={show.name} meta={meta} lede={text} />
+        <p class="show-count">{countLine(show)}</p>
+        <p class="button-row">
+          <a class="button" href={`/episodes?show=${slug}`}>
+            Browse {show.entries === 1 ? "the episode" : `all ${n(show.entries)} ${show.untitled ? "entries" : "episodes"}`}
+          </a>
+          {show.untitled > 0 && (
+            <a class="button button--quiet" href="/gaps">
+              What is missing
             </a>
-          </p>
-        </section>
+          )}
+        </p>
+
+        {whole ? (
+          <section class="block">
+            <div class="block__head">
+              <h2>Every episode</h2>
+            </div>
+            {seasons.length > 1 ? (
+              seasons.map((s) => (
+                <div class="season-list">
+                  <h3>Season {s.season}</h3>
+                  <EpisodeList episodes={whole.filter((e) => e.season === s.season)} showName={false} />
+                </div>
+              ))
+            ) : (
+              <EpisodeList episodes={whole} showName={false} />
+            )}
+          </section>
+        ) : (
+          <>
+            <section class="block">
+              <div class="block__head">
+                <h2>Seasons</h2>
+              </div>
+              <ol class="seasons">
+                {seasons.map((s) => (
+                  <Season show={slug} season={s} />
+                ))}
+              </ol>
+            </section>
+            {starting.length > 0 && (
+              <section class="block">
+                <div class="block__head">
+                  <h2>A few to begin with</h2>
+                </div>
+                <EpisodeList episodes={starting} showName={false} />
+              </section>
+            )}
+          </>
+        )}
+
+        {people.length > 0 && (
+          <section class="block">
+            <div class="block__head">
+              <h2>{whole ? "People in it" : "People who return"}</h2>
+              <a href="/people">All people</a>
+            </div>
+            <ul class="link-grid">
+              {people.map(({ person, count }) => (
+                <li>
+                  <a href={`/people/${person.slug}`}>
+                    {person.name}{" "}
+                    <span class="count">
+                      {count}
+                      <span class="visually-hidden"> {count === 1 ? "episode" : "episodes"}</span>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {topics.length > 0 && (
+          <section class="block">
+            <div class="block__head">
+              <h2>Subjects it returns to</h2>
+              <a href="/topics">All topics</a>
+            </div>
+            <ul class="link-grid">
+              {topics.map(({ topic, count }) => (
+                <li>
+                  <a href={`/topics/${topic.slug}?show=${slug}`}>
+                    {topic.label}{" "}
+                    <span class="count">
+                      {count}
+                      <span class="visually-hidden"> episodes</span>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <nav class="neighbours" aria-label="More shows">
+          {before ? (
+            <a href={`/shows/${before.slug}`} rel="prev">
+              <span>Earlier</span> {before.name}
+            </a>
+          ) : (
+            <span></span>
+          )}
+          <span class="neighbours__all">
+            <a href="/shows">All shows</a>
+          </span>
+          {after ? (
+            <a href={`/shows/${after.slug}`} rel="next">
+              <span>Later</span> {after.name}
+            </a>
+          ) : (
+            <span></span>
+          )}
+        </nav>
       </div>
     </Layout>,
   );

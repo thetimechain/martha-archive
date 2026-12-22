@@ -1,43 +1,33 @@
-// Generate app icons (192px and 512px) as simple SVG-to-PNG via canvas.
-// Falls back to writing SVG files if sharp/canvas isn't available.
-import { writeFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+// Draws the app icons and the social card in Chromium, with the site's own font.
+// PNG because neither iOS nor the social networks accept SVG here.
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
 
-const outDir = "public/icons";
-await mkdir(outDir, { recursive: true });
+const at = (path) => fileURLToPath(new URL(`../public/${path}`, import.meta.url));
+const font = (await readFile(at("fonts/CormorantGaramond-Regular.woff2"))).toString("base64");
 
-// SVG icon: cream background, "M" wordmark in Bodoni-style display serif
-const makeSvg = (size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-  <rect width="${size}" height="${size}" fill="#F5F0E4"/>
-  <text x="${size/2}" y="${size*0.68}" text-anchor="middle"
-    font-family="Georgia, 'Times New Roman', serif"
-    font-size="${size*0.55}" font-weight="400"
-    fill="#2E2A24" letter-spacing="-0.02em">M</text>
-  <text x="${size/2}" y="${size*0.88}" text-anchor="middle"
-    font-family="'Helvetica Neue', Arial, sans-serif"
-    font-size="${size*0.085}" font-weight="300" fill="#7C8B6F"
-    letter-spacing="0.15em">MARTHA</text>
-</svg>`;
+// The letter stays inside the middle 80%, which Android keeps when it masks an icon.
+const icon = `<p style="font-size: 74vw; line-height: 0; margin-top: 3vw">M</p>`;
+const card = `<p style="font-size: 72px; letter-spacing: 0.14em; margin-right: -0.14em; padding: 56px 24px; border-block: 1px solid #B9AE98">MARTHA <span style="font-weight: 400">· AN ARCHIVE</span></p>`;
 
-for (const size of [192, 512]) {
-  const svgPath = join(outDir, `icon-${size}.svg`);
-  await writeFile(svgPath, makeSvg(size));
-  console.log(`wrote ${svgPath}`);
+const IMAGES = [
+  ["icon-180", 180, 180, icon],
+  ["icon-192", 192, 192, icon],
+  ["icon-512", 512, 512, icon],
+  ["og-wordmark", 1200, 630, card],
+];
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+for (const [name, width, height, body] of IMAGES) {
+  await page.setViewportSize({ width, height });
+  await page.setContent(`<style>
+    @font-face { font-family: Display; font-weight: 300 700; src: url(data:font/woff2;base64,${font}) }
+    body { margin: 0; height: 100vh; display: grid; place-content: center; background: #F5F0E4; color: #2E2A24; font: 600 16px Display; white-space: nowrap }
+    p { margin: 0 }
+  </style>${body}`);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: at(`icons/${name}.png`) });
 }
-
-// Also write the OG wordmark PNG placeholder
-const ogSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-  <rect width="1200" height="630" fill="#F5F0E4"/>
-  <text x="600" y="280" text-anchor="middle"
-    font-family="Georgia, serif" font-size="180" font-weight="400"
-    fill="#2E2A24" letter-spacing="0.1em">MARTHA</text>
-  <text x="600" y="370" text-anchor="middle"
-    font-family="Georgia, serif" font-size="60" font-weight="400"
-    fill="#9CA39C" letter-spacing="0.25em">STEWART LIVING</text>
-  <text x="600" y="460" text-anchor="middle"
-    font-family="Georgia, serif" font-size="36" font-weight="400"
-    font-style="italic" fill="#7C8B6F">An Archive</text>
-</svg>`;
-await writeFile(join(outDir, "og-wordmark.svg"), ogSvg);
-console.log("wrote og-wordmark.svg");
-console.log("done — copy icons/ to public/icons/ or let the build do it");
+await browser.close();

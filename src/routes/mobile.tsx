@@ -1,57 +1,48 @@
 import { Hono } from "hono";
+import { isSlug } from "../lib/params.js";
+import { siteHost } from "../lib/seo.js";
+
+// The phone app. public/m/app.js draws every view; this page only starts it.
+// It repeats pages the site already has, so search engines are asked to index those instead.
 
 export const mobileRoute = new Hono();
+
+const DESCRIPTION = "An index of Martha Stewart's television episodes. Search by guest, ingredient, holiday, or place.";
 
 const SHELL = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-
-  <!-- Primary meta -->
-  <title>Martha Episodes — A complete archive</title>
-  <meta name="description" content="2,842 episodes across 12 Martha Stewart programs, 1986–now. Search by guest, ingredient, holiday, or place.">
+  <title>Martha Episodes</title>
+  <meta name="description" content="${DESCRIPTION}">
+  <meta name="robots" content="noindex, follow">
   <meta name="color-scheme" content="light">
-
-  <!-- Theme / status bar -->
   <meta name="theme-color" content="#F5F0E4">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Martha Episodes">
   <meta name="mobile-web-app-capable" content="yes">
-
-  <!-- PWA manifest -->
   <link rel="manifest" href="/static/m/manifest.json">
-
-  <!-- Apple touch icons -->
-  <link rel="apple-touch-icon" href="/static/icons/icon-192.svg">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/icon-192.svg">
-
-  <!-- Favicon -->
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/icon-180.png">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-
-  <!-- OpenGraph -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Martha Episodes — A complete archive">
-  <meta property="og:description" content="2,842 episodes across 12 Martha Stewart programs, 1986 to now.">
-  <meta property="og:url" content="https://martha.fly.dev/m/">
-  <meta property="og:image" content="/static/icons/og-wordmark.svg">
-
-  <!-- Preconnect for fonts (already self-hosted — but vhx image CDN) -->
-  <link rel="preconnect" href="https://vhx.imgix.net" crossorigin>
-
-  <!-- Preload the episode data — it's the LCP blocker -->
+  <meta property="og:title" content="Martha Episodes">
+  <meta property="og:description" content="${DESCRIPTION}">
+  <meta property="og:url" content="${siteHost()}/m/">
+  <meta property="og:image" content="${siteHost()}/static/icons/og-wordmark.png">
   <link rel="preload" href="/api/episodes/compact" as="fetch" crossorigin>
-
-  <!-- Styles -->
   <link rel="stylesheet" href="/static/m/style.css">
-
 </head>
 <body>
   <div id="app"></div>
+  <noscript><p style="padding: 24px">This app needs JavaScript. <a href="/episodes" style="text-decoration: underline">The archive</a> works without it.</p></noscript>
   <script src="/static/m/app.js"></script>
 </body>
 </html>`;
 
-mobileRoute.get("/m/", (c) => c.html(SHELL));
-mobileRoute.get("/m/*", (c) => c.html(SHELL));
+// The addresses route() in app.js draws. Any other path under /m/ is a 404.
+mobileRoute.on("GET", ["/m/", "/m/guests", "/m/random", "/m/about", "/m/episode/:slug", "/m/show/:slug", "/m/show/:slug/:season{s[0-9]{1,3}}"], (c) =>
+  isSlug(c.req.param("slug") ?? "app") ? c.html(SHELL) : c.notFound(),
+);
+mobileRoute.get("/m", (c) => c.redirect(`/m/${new URL(c.req.url).search}`, 301));

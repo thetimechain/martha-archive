@@ -1,85 +1,138 @@
 import { Hono } from "hono";
-import { eq, asc } from "drizzle-orm";
-import { marked } from "marked";
 import { Layout } from "../views/components/Layout.js";
-import { db } from "../db/client.js";
-import { staticContent, importGaps } from "../db/schema.js";
-import { fetchGradeCounts, fetchLastImport, fetchRowCounts } from "../db/queries.js";
-import { GRADE_LABEL, GRADE_TEXT } from "../lib/honesty.js";
+import { PageHead } from "../views/components/Breadcrumbs.js";
+import { fetchCoverage, type Coverage } from "../db/pages/info.js";
+import { tally } from "../db/pages/browse.js";
+import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
+import { GRADE_LABEL, GRADES, gradeText } from "../lib/honesty.js";
+import { breadcrumbsJsonLd, canonical } from "../lib/seo.js";
 
 export const gapsRoute = new Hono();
 
-gapsRoute.get("/gaps", async (c) => {
-  const [contentRow, gaps, lastImport, counts, grades] = await Promise.all([
-    db.select().from(staticContent).where(eq(staticContent.slug, "gaps")).limit(1),
-    db.select().from(importGaps).orderBy(asc(importGaps.showSlug), asc(importGaps.season)),
-    fetchLastImport(),
-    fetchRowCounts(),
-    fetchGradeCounts(),
-  ]);
-  const md = contentRow[0]?.bodyMd;
-  const html = md ? String(marked.parse(md, { breaks: false, gfm: true })) : "";
-  const bySlug = new Map<string, typeof gaps>();
-  for (const g of gaps) {
-    const k = g.showSlug ?? "general";
-    if (!bySlug.has(k)) bySlug.set(k, []);
-    bySlug.get(k)!.push(g);
-  }
+const n = (value: number) => value.toLocaleString("en-US");
+const some = (count: number, one: string, many: string) => `${n(count)} ${count === 1 ? one : many}`;
 
+/** What is missing from one show, in a sentence or two, from the counts alone. */
+function missing(s: Coverage): string {
+  const parts = [
+    s.untitled || s.numbered ? `${tally({ ...s, entries: s.titled + s.untitled })}.` : "",
+    s.untitled ? `The other ${some(s.untitled, "is a broadcast", "are broadcasts")} with an inferred date.` : "",
+    s.known ? `About ${some(s.known - s.titled - s.untitled, "episode has", "episodes have")} not been found.` : "",
+    s.numbered ? `The other ${some(s.numbered, "is", "are")} known only by program number.` : "",
+    s.inferredDates ? `${some(s.inferredDates, "date is", "dates are")} inferred from the program code.` : "",
+    s.noDay ? `${some(s.noDay, "episode has", "episodes have")} a month or a year but no broadcast day.` : "",
+  ].filter(Boolean);
+  return parts.join(" ") || "Every episode on record has a title and a date.";
+}
+
+gapsRoute.get("/gaps", async (c) => {
+  const [{ shows, grades, disputed }, lastImport, counts] = await Promise.all([fetchCoverage(), fetchLastImport(), fetchRowCounts()]);
+  const sum = (key: "titled" | "untitled" | "numbered" | "noDay" | "photos") => shows.reduce((total, s) => total + s[key], 0);
+  const total = sum("titled") + sum("untitled");
   return c.html(
     <Layout
-      title="What we don't know yet — Martha: An Archive"
-      description="Research honesty: the documented gaps in the Martha Stewart television archive."
+      title="What we don't know yet"
+      styles={["info"]}
+      description={`What the archive is missing: ${n(sum("untitled"))} broadcasts with no known title, ${n(sum("numbered"))} episodes known only by program number, ${n(sum("noDay"))} episodes with no broadcast day, and how well each record is supported.`}
+      canonical={canonical("/gaps")}
+      jsonLd={[
+        breadcrumbsJsonLd([
+          { name: "Archive", url: canonical("/") },
+          { name: "What we don't know yet", url: canonical("/gaps") },
+        ]),
+      ]}
       footerMeta={{ lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? 0 }}
     >
-      <article class="prose-column page">
-        <h1>What we don't know yet.</h1>
-        <p class="caption" style="font-style:italic;">
-          A record of the missing — the episodes whose titles, dates, or details are not yet in any accessible public database.
-        </p>
-
-        {html ? (
-          <div dangerouslySetInnerHTML={{ __html: html }} />
-        ) : (
-          <p>
-            The archive prefers to say what it does not know. Below is every documented gap from the most recent import — episodes
-            counted but unnamed, seasons whose details did not survive their networks. Cross-references and footnotes follow.
-          </p>
-        )}
+      <div class="page">
+        <PageHead
+          crumbs={[{ label: "Home", href: "/" }, { label: "What we don't know yet" }]}
+          title="What we don't know yet"
+          lede={`The archive holds ${n(sum("titled"))} episodes, ${n(sum("numbered"))} of them known only by program number, and ${n(sum("untitled"))} broadcasts with no known title. It says so wherever a title is missing or a date is inferred.`}
+        />
 
         <section>
-          <h2>How well each record is supported</h2>
-          <dl>
-            {(["confirmed", "single", "partial", "inferred"] as const).map((g) => (
-              <>
+          <div class="block__head">
+            <h2>Show by show</h2>
+          </div>
+          <table class="info-table info-table--stack">
+            <thead>
+              <tr>
+                <th scope="col">Show</th>
+                <th scope="col" class="is-number">Episodes</th>
+                <th scope="col">What is missing</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shows.map((s) => (
+                <tr>
+                  <th scope="row">
+                    <a href={`/shows/${s.slug}`}>{s.name}</a>
+                  </th>
+                  <td class="is-number">
+                    {n(s.titled)}
+                    <span class="info-table__unit"> {s.titled === 1 ? "episode" : "episodes"}</span>
+                  </td>
+                  <td>{missing(s)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <section class="block">
+          <div class="block__head">
+            <h2>How well each record is supported</h2>
+            <p class="block__note">{n(total)} records in all</p>
+          </div>
+          <dl class="grades">
+            {GRADES.map((g) => ({ g, count: grades.find((x) => x.grade === g) ?? { titled: 0, untitled: 0 } })).map(({ g, count }) => (
+              <div>
                 <dt>
-                  <span class={`confidence-badge confidence-badge--${g}`}>{GRADE_LABEL[g]}</span> {(grades[g] ?? 0).toLocaleString()} episodes
+                  {GRADE_LABEL[g]}
+                  <span>
+                    <a href={`/episodes?confidence=${g}`}>{some(count.titled + count.untitled, "episode", "episodes")}</a>
+                  </span>
                 </dt>
-                <dd>{GRADE_TEXT[g]}</dd>
-              </>
+                <dd>
+                  {g === "inferred" ? (
+                    <>
+                      {count.untitled > 0 && (
+                        <p>
+                          {n(count.untitled)} without a title. {gradeText(g, true)}
+                        </p>
+                      )}
+                      {count.titled > 0 && (
+                        <p>
+                          {n(count.titled)} with a program on record. {gradeText(g, false)}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    gradeText(g, false)
+                  )}
+                </dd>
+              </div>
             ))}
           </dl>
         </section>
 
-        {bySlug.size > 0 && (
-          <section>
-            <h2>By show</h2>
-            <dl>
-              {Array.from(bySlug.entries()).map(([slug, list]) => (
-                <>
-                  <dt>{slug}</dt>
-                  {list.map((g) => (
-                    <dd>
-                      {g.season !== null && <em>Season {g.season}.</em>} {g.gapReason}
-                      {g.sourceNote && <span class="caption"> — {g.sourceNote}</span>}
-                    </dd>
-                  ))}
-                </>
-              ))}
-            </dl>
-          </section>
-        )}
-      </article>
+        <section class="block">
+          <div class="block__head">
+            <h2>Smaller gaps</h2>
+          </div>
+          <ul class="info-list">
+            <li>
+              {n(sum("photos"))} episodes have a photograph, all from {new Intl.ListFormat("en-GB").format(shows.filter((s) => s.photos).map((s) => s.name))}.
+            </li>
+            {disputed > 0 && (
+              <li>
+                {some(disputed, "episode carries", "episodes carry")} the same season and episode number as another. Which one is right is not settled.
+              </li>
+            )}
+            <li>Guests, recipes and topics are listed when a source names them. An episode without them may still have had them.</li>
+          </ul>
+        </section>
+      </div>
     </Layout>,
   );
 });

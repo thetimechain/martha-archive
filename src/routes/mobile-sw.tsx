@@ -1,58 +1,31 @@
-import { Hono } from "hono";
-import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { Hono } from "hono";
+import { env } from "../lib/env.js";
+import { memoizeWithTtl } from "../lib/cache.js";
+import { mobileRoute } from "./mobile.js";
 
-// Serves /static/m/sw.js with CACHE_VERSION rewritten to `martha-<hash>`,
-// where <hash> is a short SHA-1 over the shell file contents
-// (sw.js + style.css + app.js). This guarantees that any edit to the mobile
-// app shell produces a new cache namespace, so the activate handler in sw.js
-// evicts the old caches and returning users pick up fresh assets.
-//
-// Mount this BEFORE the generic /static/* static middleware in server.tsx
-// so this route wins for /static/m/sw.js.
+// Serves /static/m/sw.js with __CACHE_VERSION__ replaced by a hash of everything the worker
+// precaches, so any edit to the app shell gives clients a new cache and drops the old one.
 
 export const mobileSwRoute = new Hono();
 
-const SHELL_FILES = ["m/sw.js", "m/style.css", "m/app.js"] as const;
+const FILES = ["m/sw.js", "m/style.css", "m/app.js", "favicon.svg"];
 
-// Same root-resolution logic as server.tsx: dev serves from ./public,
-// prod build serves from ./dist/public.
-function resolveRoot(): string {
-  return existsSync("./public/m/sw.js") ? "./public" : "./dist/public";
+async function buildWorker() {
+  const [worker = "", ...rest] = await Promise.all(FILES.map((f) => readFile(`./public/${f}`, "utf8")));
+  const page = await (await mobileRoute.request("/m/")).text();
+  const hash = createHash("sha256").update([worker, ...rest, page].join("\0")).digest("hex").slice(0, 10);
+  return { body: worker.replaceAll("__CACHE_VERSION__", `martha-${hash}`), etag: `"${hash}"` };
 }
 
-let cached: { body: string; etag: string } | null = null;
-
-async function buildSw(): Promise<{ body: string; etag: string }> {
-  if (cached) return cached;
-  const root = resolveRoot();
-  const contents = await Promise.all(
-    SHELL_FILES.map((f) => readFile(`${root}/${f}`, "utf8"))
-  );
-  const hash = createHash("sha1")
-    .update(contents.join("\0"))
-    .digest("hex")
-    .slice(0, 10);
-  const cacheVersion = `martha-${hash}`;
-  const swSource = contents[0] ?? ""; // sw.js
-  const body = swSource.replace(/__CACHE_VERSION__/g, cacheVersion);
-  cached = { body, etag: `"${hash}"` };
-  return cached;
-}
+const worker = memoizeWithTtl(buildWorker, env.NODE_ENV === "production" ? Infinity : 0);
 
 mobileSwRoute.get("/static/m/sw.js", async (c) => {
-  try {
-    const { body, etag } = await buildSw();
-    c.header("Content-Type", "application/javascript; charset=utf-8");
-    c.header("ETag", etag);
-    // SW spec already caps SW script caching at 24h and most browsers ignore
-    // long max-age on SW scripts, but being explicit doesn't hurt.
-    c.header("Cache-Control", "no-cache, must-revalidate");
-    c.header("Service-Worker-Allowed", "/m/");
-    return c.body(body);
-  } catch {
-    // Fall through to static middleware on read failure.
-    return c.notFound();
-  }
+  const { body, etag } = await worker();
+  c.header("Content-Type", "application/javascript; charset=utf-8");
+  c.header("ETag", etag);
+  c.header("Cache-Control", "no-cache, must-revalidate");
+  c.header("Service-Worker-Allowed", "/m/");
+  return c.body(body);
 });

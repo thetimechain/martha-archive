@@ -51,23 +51,23 @@
   --terracotta-text: #A8412F; /* 5.3:1 on cream, 5.0:1 on buttermilk */
 
   /* ─── Type families ─── */
-  --font-display: 'Cormorant Garamond', 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif;
-  --font-body:    'Libre Caslon Text', 'EB Garamond', 'Adobe Caslon Pro', Garamond, Georgia, serif;
-  --font-smallcap:'Cormorant SC', 'Copperplate Gothic', 'Trade Gothic', Georgia, serif;
+  --font-display: 'Cormorant Garamond', 'Cormorant Garamond Fallback', 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif;
+  --font-body:    'Libre Caslon Text', 'Libre Caslon Text Fallback', 'EB Garamond', 'Adobe Caslon Pro', Garamond, Georgia, serif;
+  --font-smallcap:'Cormorant SC', 'Cormorant SC Fallback', 'Copperplate Gothic', 'Trade Gothic', Georgia, serif;
 
   /* ─── Type ramp (px → rem reference at 16px root) ─── */
   --size-display-xl: 4.5rem;   /* 72px — hero wordmark */
   --size-display:    2.75rem;  /* 44px — page openers */
   --size-h2:         1.75rem;  /* 28px — section titles */
   --size-h3:         1.25rem;  /* 20px — card titles */
-  --size-eyebrow:    0.75rem;  /* 12px — small caps */
+  --size-eyebrow:    0.875rem; /* 14px — small caps */
   --size-body:       1.0625rem;/* 17px — generous body */
-  --size-caption:    0.8125rem;/* 13px */
+  --size-caption:    0.875rem; /* 14px */
   --size-dropcap:    4.5rem;
 
   /* ─── Letterspacing ─── */
   --track-display: 0.18em;
-  --track-eyebrow: 0.22em;
+  --track-eyebrow: 0.12em;
   --track-caps:    0.14em;
   --track-body:    0.005em;
 

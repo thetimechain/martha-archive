@@ -1,0 +1,46 @@
+/* The front page. Photographs are 640x360 originals, so none is shown much wider than that. */
+.opening { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 36rem); gap: var(--space-5); align-items: center; padding-top: var(--space-5); }
+.opening h1 { font-size: clamp(2.25rem, 4.4vw, 3.5rem); line-height: 1.04; text-wrap: balance; }
+.opening__lede { margin: var(--space-2) 0 var(--space-3); max-width: 30rem; font-size: 1.125rem; line-height: 1.6; text-wrap: pretty; }
+.opening__search { max-width: 30rem; margin-bottom: var(--space-2); }
+.opening__search input[type="search"] { padding: 0.9rem 0 0.9rem 1rem; font-size: 1.125rem; }
+.opening__search button { width: 56px; min-height: 56px; }
+.opening .chip { min-height: 44px; }
+.opening__photo { margin: 0; }
+.opening__photo a { display: block; text-decoration: none; }
+/* Slightly narrower than the original frame: many tapes carry a dark sliver at the sides. */
+.opening__photo img { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; background: var(--dove); }
+.opening__photo figcaption { display: grid; gap: 0.2rem; padding-top: 0.75rem; font-size: 0.9375rem; line-height: 1.45; color: var(--text-secondary); }
+.opening__title { font-family: var(--font-display); font-size: 1.375rem; line-height: 1.2; color: var(--body-text); text-wrap: pretty; }
+.opening__photo a:hover .opening__title { color: var(--terracotta-text); text-decoration: underline; text-decoration-thickness: 0.5px; }
+
+.home-today { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--space-4); border-top: 0; margin-top: calc(-1 * var(--space-2)); }
+
+.home-shows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.home-shows a { display: block; height: 100%; padding: 0.875rem 0 0; border-top: 4px solid var(--show); text-decoration: none; }
+.home-shows__text { display: block; }
+.home-shows__name { display: block; font-family: var(--font-display); font-size: 1.375rem; line-height: 1.2; margin-bottom: 0.3rem; }
+.home-shows a:hover .home-shows__name { color: var(--terracotta-text); text-decoration: underline; text-decoration-thickness: 0.5px; }
+.home-shows__meta { display: block; font-size: 0.9375rem; line-height: 1.45; color: var(--text-secondary); }
+.home-shows__lead { grid-row: span 4; }
+.home-shows__lead img { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; margin-bottom: 0.875rem; }
+.home-shows__lead .home-shows__name { font-size: 1.75rem; }
+
+.home-topics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.home .link-grid .count { white-space: nowrap; }
+.home-names { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--space-5); }
+.home-names .link-grid { grid-template-columns: 1fr; }
+
+@media (max-width: 900px) {
+  .opening { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-top: var(--space-2); }
+  .opening__photo { max-width: 40rem; }
+  .home-shows, .home-topics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-shows__lead { grid-column: span 2; grid-row: auto; }
+}
+@media (max-width: 640px) {
+  .home-today, .home-names, .home-topics { grid-template-columns: 1fr; }
+  .home-shows { gap: var(--space-2); }
+  .home-shows__name { font-size: 1.1875rem; }
+}
+/* Here the header's own search box fills the row directly above. */
+@media (max-width: 1020px) { .opening__search { display: none; } .opening__lede { margin-bottom: var(--space-2); } }

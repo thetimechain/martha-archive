@@ -1,38 +1,71 @@
-import { Hono } from "hono";
-import { timingSafeEqual } from "node:crypto";
-import { getCookie, setCookie } from "hono/cookie";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { desc } from "drizzle-orm";
 import { Layout } from "../views/components/Layout.js";
 import { db } from "../db/client.js";
 import { importRuns } from "../db/schema.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
 import { env } from "../lib/env.js";
+import { adminSessions, SESSION_SECONDS } from "../lib/session.js";
+import { rateLimit } from "../middleware/rate-limit.js";
+import { sameOriginOnly } from "../middleware/same-origin.js";
 
 export const adminRoute = new Hono();
 
-function checkToken(provided: string | undefined): boolean {
-  if (!env.ADMIN_TOKEN || !provided) return false;
-  const a = Buffer.from(env.ADMIN_TOKEN);
-  const b = Buffer.from(provided);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+const COOKIE = "admin_session";
+const production = env.NODE_ENV === "production";
+const sessions = adminSessions({ adminToken: env.ADMIN_TOKEN, sessionSecret: env.SESSION_SECRET, production });
+
+adminRoute.use("/admin/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+});
+
+function loginPage(c: Context, status: 200 | 401 | 503, message?: string) {
+  return c.html(
+    <Layout title="Admin sign-in" noindex>
+      <div class="page prose-column">
+        <h1>Admin sign-in</h1>
+        {message && <p class="notice" role="alert">{message}</p>}
+        {status !== 503 && (
+          <form method="post" action="/admin/login">
+            <p>
+              <label for="token">Admin token</label>
+              <input id="token" name="token" type="password" autocomplete="current-password" required />
+            </p>
+            <button type="submit">Sign in</button>
+          </form>
+        )}
+      </div>
+    </Layout>,
+    status,
+  );
 }
 
+const refused = (c: Context) => loginPage(c, 503, "Sign-in is off. The server needs both ADMIN_TOKEN and SESSION_SECRET.");
+
+adminRoute.get("/admin/login", (c) => (sessions ? loginPage(c, 200) : refused(c)));
+
+// Five tries, then one more every three minutes.
+adminRoute.post("/admin/login", rateLimit({ burst: 5, perSecond: 1 / 180 }), sameOriginOnly, bodyLimit({ maxSize: 4096, onError: (c) => c.text("Too large.\n", 413) }), async (c) => {
+  if (!sessions) return refused(c);
+  const { token } = await c.req.parseBody().catch(() => ({ token: undefined }));
+  if (typeof token !== "string" || !sessions.accepts(token)) return loginPage(c, 401, "That token is not right.");
+  setCookie(c, COOKIE, sessions.issue(), {
+    httpOnly: true,
+    secure: production,
+    sameSite: "Strict",
+    path: "/admin",
+    maxAge: SESSION_SECONDS,
+  });
+  // The cookie this replaced held the token itself.
+  deleteCookie(c, "admin", { path: "/" });
+  return c.redirect("/admin", 303);
+});
+
 adminRoute.get("/admin", async (c) => {
-  const key = c.req.query("key");
-  if (key) {
-    if (!checkToken(key)) return c.notFound();
-    setCookie(c, "admin", key, {
-      httpOnly: true,
-      sameSite: "Lax",
-      secure: env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 7,
-    });
-    return c.redirect("/admin", 302);
-  }
-  const cookie = getCookie(c, "admin");
-  if (!checkToken(cookie)) return c.notFound();
+  if (!sessions?.verify(getCookie(c, COOKIE))) return c.redirect("/admin/login", 302);
 
   const [counts, last, recent] = await Promise.all([
     fetchRowCounts(),
@@ -41,7 +74,7 @@ adminRoute.get("/admin", async (c) => {
   ]);
 
   return c.html(
-    <Layout title="Admin — Martha Archive" description="Administration">
+    <Layout title="Admin" noindex>
       <div class="page admin">
         <h1 class="display">Admin</h1>
         <section>
@@ -97,30 +130,7 @@ adminRoute.get("/admin", async (c) => {
             </tbody>
           </table>
         </section>
-        <section>
-          <h2 class="display-smaller">Trigger re-import</h2>
-          <form method="post" action="/admin/reimport">
-            <button type="submit">Trigger re-import</button>
-          </form>
-        </section>
       </div>
     </Layout>,
   );
-});
-
-adminRoute.post("/admin/reimport", async (c) => {
-  const cookie = getCookie(c, "admin");
-  if (!checkToken(cookie)) return c.notFound();
-  // We do not exec the import in-process to avoid blocking. Schedule a child process.
-  setImmediate(() => {
-    void import("node:child_process").then(({ spawn }) => {
-      const child = spawn(process.execPath, ["node_modules/tsx/dist/cli.mjs", "src/import/run.ts"], {
-        stdio: "ignore",
-        detached: true,
-        env: process.env,
-      });
-      child.unref();
-    });
-  });
-  return c.redirect("/admin", 302);
 });

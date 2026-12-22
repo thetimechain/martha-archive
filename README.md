@@ -1,7 +1,7 @@
 # Martha: An Archive
 
-An unofficial, fan-made archive of Martha Stewart's television work — **2,842
-episodes across 12 shows (1986–2024)**, rendered in a 1990s *Martha Stewart
+An unofficial, fan-made archive of Martha Stewart's television work: 12 shows,
+1986 to 2024, rendered in a 1990s *Martha Stewart
 Living* visual identity, with cross-referenced hubs for the **people** who
 appeared on the shows and the **places** Martha visited.
 
@@ -16,15 +16,13 @@ appeared on the shows and the **places** Martha visited.
 
 ## What's inside
 
-- **Episode archive** — faceted browse/search over 2,842 episodes
-  (`/episodes`), per-show pages, a broadcast calendar, and `/gaps` (an honest
-  accounting of what's still missing).
-- **People** (`/people`) — 110+ named chefs, contributors, family members, and
-  guests from *Martha Stewart Living* TV plus guests from the later shows,
-  each with researched bios and episode appearances.
-- **Places** (`/places`, `/places/map`) — 340+ farms, bakeries, museums,
-  gardens, restaurants, and field-trip destinations, browsable and plotted on
-  a vintage-atlas map.
+- **Episode archive** — search and filters over every episode
+  (`/episodes`), a page per show, topics, a broadcast calendar for every year,
+  and `/gaps`, which says what is still missing.
+- **People** (`/people`) — chefs, contributors, family members and guests in
+  one directory, each with the episodes that name them.
+- **Places** (`/places`, `/places/map`) — farms, bakeries, museums, gardens
+  and restaurants, as a list and on a map.
 - **Honest records** — every episode carries one grade, set by
   `src/lib/honesty.ts` and applied over the whole table by
   `pnpm data:regrade` (also run at the end of `pnpm data:import`):
@@ -34,7 +32,7 @@ appeared on the shows and the **places** Martha visited.
   | *Confirmed* | Two or more independent sources |
   | *One listing* | One source |
   | *Partial* | Limited sources |
-  | *Date inferred* | Weekday broadcasts of The Martha Stewart Show placed by the season calendar; their title and content are unknown |
+  | *Date inferred* | The day is worked out, from the season calendar (title and content unknown) or from a program code |
 
   Placeholders show as "Untitled broadcast, <date>". Year-only dates show as the year. Template synopses are withheld and the segment list is shown instead. Originals are kept in `source_title` / `source_description`.
 - **Entity pipeline** — `scripts/mst-extract-entities.mjs` builds the
@@ -74,18 +72,17 @@ This public repo ships the **code**, the **CC-BY episode dataset**, and the
 **derived entity dataset**. A fresh clone is close to — but not identical to —
 the live site. Concretely, after `pnpm data:import` you get:
 
-- **2,497 episodes** (the live site shows 2,842 — the extra ~345 are
-  Hallmark-era rows reconstructed from the marthastewart.tv catalog crawl,
-  which is not redistributed; `scripts/mst-augment.mjs` re-adds them if you
-  have your own crawl).
+- **2,497 episodes.** The live site has about 330 more, reconstructed from the
+  marthastewart.tv catalog crawl, which is not redistributed.
 - **/people and /places populate** once you additionally run
   `node scripts/mst-persist-entities.mjs` (reads the committed
   `data/marthastewart-tv/entities.json`). Entity → episode appearance links
   need the crawl-derived `episodes.mst_vhx_id` mapping, so on a fresh clone
   the hubs show entities and bios but few episode cross-links.
-- **No episode thumbnails** (`public/episode-images/`) — stills are fetched at
-  deploy time from the streaming service's public CDN by
-  `scripts/mst-download-thumbs.mjs`; we don't republish them in git.
+- **No episode thumbnails** (`public/episode-images/`) — they are not
+  in git. `scripts/pull-photos.sh` copies them from the live site if you can
+  sign in to its fly app. `pnpm db:fixture` adds a small invented catalog to a
+  local database, so that every page has something to show.
 
 The raw marthastewart.tv catalog crawl (`data/marthastewart-tv/raw/`,
 `videos.json`, `items.json`, …) requires your own marthastewart.tv
@@ -115,38 +112,36 @@ submit allowlist edits by PR without re-running — a maintainer regenerates
 ## Deploy
 
 ```bash
-fly deploy --remote-only --app martha
+scripts/pull-photos.sh   # once per clone: the photographs are not in git
+scripts/deploy.sh        # from the latest main, with a clean tree
 ```
 
-CI (`.github/workflows/ci.yml`) runs two jobs on push and PR:
-- **Required:** typecheck, unit tests, size budgets and build.
-- **Non-blocking:** a browser job with Postgres that runs the op scripts and axe.
+A deploy ships whatever is in `public/episode-images`, so one from a fresh clone would remove every photograph from the site. `deploy.sh` compares the count with the live site and refuses. Migrations run first, as fly's release command; if one fails, the release stops and the old version keeps serving.
 
-### After deploying this branch's data changes
+After a deploy that changes how records are matched or graded, run the compiled scripts once in the production machine. Take a Neon snapshot first. Both are safe to repeat, and `rematch.js` only prints what it would do until given `--apply`:
 
-Against Neon, once:
-1. `pnpm db:migrate` applies 0004: grade and honesty columns. The unique index on (show, season, episode) becomes a plain index.
-2. `pnpm data:regrade` grades every row, including the crawl rows.
+```bash
+fly ssh console --app martha -C "node dist/import/rematch.js"
+fly ssh console --app martha -C "node dist/import/rematch.js --apply"
+fly ssh console --app martha -C "node dist/import/regrade.js"
+fly apps restart martha   # pages keep counts and the search index in memory
+```
 
-3. Verify the live site with the same checks used locally. Expect 8 of 8 op scripts and 0 axe violations:
+Then check the live site: `BASE_URL=https://martha.fly.dev pnpm test:ops` and `test:a11y`. To go back, `fly releases --app martha --image` lists earlier images for `fly deploy --image`.
 
-   ```bash
-   BASE_URL=https://martha.fly.dev pnpm test:ops
-   BASE_URL=https://martha.fly.dev pnpm test:a11y
-   ```
-
-   Before this branch was deployed (November 14, 2026), the live site failed 7 of the 8 op scripts. Each failure was a defect this branch fixes: "101%", missing OSM attribution, the trademark wordmark, unpaged mobile lists, the missing calendar note, the sort control under the new CSP, and titled counts. Only `not-found` passed.
+CI (`.github/workflows/ci.yml`) runs two jobs on every pull request: typecheck, unit tests, budgets and build; and a browser job with Postgres that runs the op scripts and axe.
 
 No map key is needed: tiles default to OpenStreetMap. Set `MAP_TILE_URL` (plus attribution and max zoom) to use another provider; the CSP follows it.
 
 ## Tests
 
 ```bash
+pnpm check           # everything below at once, against a running `pnpm dev`
 pnpm test            # unit (vitest)
 pnpm test:budgets    # gzip budgets for static assets (budgets.json)
 pnpm dev &           # then, against http://127.0.0.1:8080 (or BASE_URL):
 pnpm test:ops        # tests/ops/*.ops: scripts of driver operations
-pnpm test:a11y       # axe, WCAG 2.1 AA, 16 views
+pnpm test:a11y       # axe, WCAG 2.1 AA, every kind of page at two widths
 pnpm driver "goto /episodes" "type css:#q pie" state tree   # look around like the tests do
 ```
 

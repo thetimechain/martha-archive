@@ -1,81 +1,18 @@
-/* Self-hosted webfonts. If a woff2 is absent the font-display: swap fallback chain in tokens.css kicks in. */
-@font-face {
-  font-family: 'Cormorant Garamond';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('/static/fonts/CormorantGaramond-Regular.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Cormorant Garamond';
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url('/static/fonts/CormorantGaramond-Italic.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Cormorant Garamond';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url('/static/fonts/CormorantGaramond-SemiBold.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Cormorant Garamond';
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url('/static/fonts/CormorantGaramond-Bold.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Libre Caslon Text';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('/static/fonts/LibreCaslonText-Regular.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Libre Caslon Text';
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url('/static/fonts/LibreCaslonText-Italic.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Libre Caslon Text';
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url('/static/fonts/LibreCaslonText-Bold.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('/static/fonts/EBGaramond-Regular.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url('/static/fonts/EBGaramond-Medium.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Cormorant SC';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url('/static/fonts/CormorantSC-Medium.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Cormorant SC';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url('/static/fonts/CormorantSC-SemiBold.woff2') format('woff2');
-}
+/* Self-hosted fonts, downloaded by scripts/fetch-fonts.mjs. A weight range is one variable font. */
+@font-face { font-family: 'Cormorant Garamond'; font-style: normal; font-weight: 300 700; font-display: swap; src: url('/static/fonts/CormorantGaramond-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'Cormorant Garamond'; font-style: italic; font-weight: 400; font-display: swap; src: url('/static/fonts/CormorantGaramond-Italic.woff2') format('woff2'); }
+@font-face { font-family: 'Libre Caslon Text'; font-style: normal; font-weight: 400; font-display: swap; src: url('/static/fonts/LibreCaslonText-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'Libre Caslon Text'; font-style: italic; font-weight: 400; font-display: swap; src: url('/static/fonts/LibreCaslonText-Italic.woff2') format('woff2'); }
+@font-face { font-family: 'Libre Caslon Text'; font-style: normal; font-weight: 700; font-display: swap; src: url('/static/fonts/LibreCaslonText-Bold.woff2') format('woff2'); }
+@font-face { font-family: 'EB Garamond'; font-style: normal; font-weight: 400 800; font-display: swap; src: url('/static/fonts/EBGaramond-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'Cormorant SC'; font-style: normal; font-weight: 500; font-display: swap; src: url('/static/fonts/CormorantSC-Medium.woff2') format('woff2'); }
+@font-face { font-family: 'Cormorant SC'; font-style: normal; font-weight: 600; font-display: swap; src: url('/static/fonts/CormorantSC-SemiBold.woff2') format('woff2'); }
+
+/* Times New Roman at each font's own width and line height, so text keeps its place when the font arrives.
+   Numbers from @capsizecss/metrics. */
+@font-face { font-family: 'Cormorant Garamond Fallback'; src: local('Times New Roman'), local('Liberation Serif'); size-adjust: 96.98%; ascent-override: 95.27%; descent-override: 29.59%; line-gap-override: 0%; }
+@font-face { font-family: 'Libre Caslon Text Fallback'; src: local('Times New Roman'), local('Liberation Serif'); size-adjust: 117.66%; ascent-override: 82.44%; descent-override: 22.1%; line-gap-override: 0%; }
+@font-face { font-family: 'Cormorant SC Fallback'; src: local('Times New Roman'), local('Liberation Serif'); size-adjust: 113.48%; ascent-override: 81.43%; descent-override: 25.29%; line-gap-override: 0%; }
 
 h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-display);
@@ -141,25 +78,6 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .italic { font-style: italic; }
-
-.serif-title {
-  font-family: var(--font-display);
-  font-size: var(--size-display);
-  line-height: var(--lh-display);
-  font-weight: 400;
-}
-
-.drop-cap {
-  float: left;
-  font-family: var(--font-display);
-  font-size: var(--size-dropcap);
-  line-height: 0.9;
-  padding: 0.4rem 0.6rem 0 0;
-  color: var(--drop-cap-eggshell);
-}
-.drop-cap--terracotta { color: var(--drop-cap-terracotta); }
-.drop-cap--sage { color: var(--drop-cap-sage); }
-.drop-cap--eggshell { color: var(--drop-cap-eggshell); }
 
 /* Inline segment-shorthand glossary (COW, GT, QC, …).
  * Wrapped in <abbr class="shorthand" title="…"> by src/lib/shorthand.ts. */

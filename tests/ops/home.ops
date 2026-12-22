@@ -1,0 +1,13 @@
+# The opening episode comes from today's date when one is certain, and says so.
+goto /
+expect text Martha Stewart on television, episode by episode
+expect count .opening__photo 1
+expect count ".home-shows > li" 12
+type css:#home-q gingerbread
+press Enter
+expect url /episodes?q=gingerbread
+expect text matching “gingerbread”
+goto /
+expect no-errors
+tap link:All topics
+expect url /topics

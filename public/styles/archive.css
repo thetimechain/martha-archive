@@ -1,0 +1,80 @@
+/* The archive list: the result in words with its order beside it, active filters, then a quiet sidebar and the
+   list, whose first rows start level. */
+.archive { display: grid; grid-template-columns: 14rem minmax(0, 1fr) auto; column-gap: 2.5rem; grid-template-areas: "head head sort" "active active active" "related related related" "filters results results"; }
+.archive--empty { display: block; }
+.archive .page-head { grid-area: head; padding-bottom: var(--space-2); }
+.archive .page-head h1 { overflow-wrap: anywhere; }
+.archive__active { grid-area: active; align-items: center; margin-bottom: var(--space-2); }
+.archive__active .chip { gap: 0.6rem; min-height: 40px; }
+.archive__clear { display: inline-flex; align-items: center; min-height: 40px; padding: 0 0.5rem; font-size: 0.9375rem; }
+.archive__related { grid-area: related; margin: 0 0 var(--space-2); font-size: 1rem; line-height: 1.7; }
+.archive > .filters { grid-area: filters; border-top: var(--hairline); }
+.archive__sort { grid-area: sort; align-self: end; display: flex; align-items: center; gap: 0.75rem; padding-bottom: var(--space-2); font-size: 0.9375rem; }
+.archive__sort label { color: var(--text-secondary); }
+.archive__sort select { width: auto; min-height: 44px; font-size: 1rem; background: none; border-bottom: 1px solid var(--putty); }
+.archive__results { grid-area: results; min-width: 0; border-top: var(--hairline); }
+.archive__results > .ep-rows { border-top: 0; }
+.archive__results > .ep-grid { padding-top: var(--space-2); }
+.archive__empty { padding: var(--space-3) 0; max-width: 36rem; }
+.archive__empty h2 { font-size: var(--size-h2); margin-bottom: var(--space-1); }
+.archive__empty p { margin-top: var(--space-2); }
+
+/* ─── Filters ─── */
+.filters { font-size: 0.9375rem; line-height: 1.35; }
+.filters h2 { font-size: 1.25rem; line-height: 1.2; margin: 0 0 0.4rem; }
+.filters h3 { font-family: var(--font-body); font-size: 0.875rem; font-weight: 400; color: var(--text-secondary); margin: 0 0 0.1rem; }
+.filters section { padding: var(--space-2) 0; border-bottom: var(--hairline); }
+.filters section:last-child { border-bottom: 0; }
+.filters ul { list-style: none; margin: 0; padding: 0; }
+.filters summary { cursor: pointer; }
+.filters__list a { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; padding: 0.3rem 0; text-decoration: none; }
+.filters__list .count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.filters__numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.1rem, 1fr)); }
+.filters__numbers a { display: block; padding: 0.3rem 0; text-decoration: none; font-variant-numeric: tabular-nums; }
+.filters a:hover { color: var(--terracotta-text); text-decoration: underline; text-decoration-thickness: 0.5px; }
+.filters a[aria-current] { color: var(--terracotta-text); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.filters__decade + .filters__decade { margin-top: 0.6rem; }
+.filters__more summary { padding: 0.4rem 0; color: var(--link); }
+.filters__help { margin: 0.4rem 0 0; }
+
+@media (min-width: 901px) {
+  /* Beside the list the filters are always open. Where ::details-content is missing the summary stays and works. */
+  @supports selector(::details-content) {
+    .archive > .filters::details-content { content-visibility: visible; block-size: auto; }
+    .archive > .filters > summary { display: none; }
+  }
+}
+
+@media (max-width: 900px) {
+  .archive .page-head { padding: var(--space-3) 0 var(--space-2); }
+  .archive { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); grid-template-areas: "head head" "active active" "related related" "filters sort" "results results"; }
+  .archive:has(> .filters[open]) { grid-template-areas: "head head" "active active" "related related" "filters filters" "sort sort" "results results"; }
+  .archive__related { margin-bottom: 0.75rem; line-height: 1.6; }
+  .archive > .filters, .archive__sort { border-top: var(--hairline); }
+  .archive > .filters { margin-right: calc(-1 * var(--space-2)); }
+  .archive > .filters > summary { display: flex; align-items: center; min-height: 3.5rem; font-size: 1rem; list-style: none; }
+  .archive > .filters > summary::-webkit-details-marker { display: none; }
+  .archive > .filters > summary::after { content: ""; width: 0.5em; height: 0.5em; margin: -0.25em 0 0 0.7em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .archive > .filters[open] > summary::after { transform: rotate(225deg); margin-top: 0.2em; }
+  .filters[open] > .filters__body { border-block: var(--hairline); }
+  .filters { font-size: 1rem; }
+  .filters__list a, .filters__numbers a, .filters__more summary, .filters__help a { display: flex; align-items: center; min-height: 44px; padding: 0; }
+  .filters__more summary { display: list-item; line-height: 44px; }
+  .filters__numbers { grid-template-columns: repeat(auto-fill, minmax(4rem, 1fr)); }
+  .archive__sort { align-self: stretch; min-height: 3.5rem; padding-bottom: 0; }
+  .archive > .filters[open] { margin-right: 0; }
+  .archive__active .chip, .archive__clear { min-height: 44px; }
+}
+
+/* ─── Pages ─── */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-4); padding-top: var(--space-2); font-size: 1rem; }
+.pager a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; text-decoration: none; }
+.pager a:hover { color: var(--terracotta-text); text-decoration: underline; }
+.pager__step { flex: 0 0 6rem; }
+.pager a.pager__step { justify-content: flex-start; text-decoration: underline; text-decoration-thickness: 0.5px; }
+.pager a.pager__step--next { justify-content: flex-end; }
+.pager__pages { display: flex; flex-wrap: wrap; align-items: center; list-style: none; margin: 0; padding: 0; font-variant-numeric: tabular-nums; }
+.pager__pages a[aria-current] { background: var(--body-text); color: var(--page-cream); }
+.pager__gap { width: 2rem; text-align: center; }
+.pager__where { display: none; margin: 0; }
+@media (max-width: 640px) { .pager__pages { display: none; } .pager__where { display: block; } }

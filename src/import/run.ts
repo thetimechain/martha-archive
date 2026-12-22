@@ -1,9 +1,9 @@
 import "dotenv/config";
-import { readFile, mkdir, writeFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { eq, sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import * as schema from "../db/schema.js";
 import { env } from "../lib/env.js";
 import {
@@ -27,12 +27,24 @@ function chunks<T>(arr: T[], n: number): T[][] {
   return out;
 }
 
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 async function main() {
   console.log(`[import] DATA_DIR=${DATA_DIR} BATCH=${BATCH} FAIL_THRESHOLD_PCT=${FAIL_THRESHOLD_PCT}`);
-  const startedAt = new Date();
-  const pg = postgres(CONN, { max: 4, idle_timeout: 30, prepare: false });
-  const db = drizzle(pg, { schema });
+  const pg = postgres(CONN, { max: 1, idle_timeout: 30, prepare: false });
+  try {
+    await runImport(pg);
+  } finally {
+    await pg.end();
+  }
+}
 
+/**
+ * Writes the seed files in one transaction that ends with regrade and then the import_runs row.
+ * Any failure rolls everything back and rejects, so pages never show rows that were not graded.
+ */
+export async function runImport(pg: postgres.Sql, regradeRows: typeof regrade = regrade) {
+  const startedAt = new Date();
   const errors: Array<{ table: string; id?: string; message: string }> = [];
   const rowsPerTable: Record<string, number> = {};
 
@@ -41,39 +53,6 @@ async function main() {
   const msl59 = JSON.parse(await readFile(join(DATA_DIR, "msl_s5_s9.json"), "utf8"));
   const mssCal = JSON.parse(await readFile(join(DATA_DIR, "mss_calendar.json"), "utf8"));
   const designMd = await readFile(join(DATA_DIR, "1990s-martha-stewart-design-system.md"), "utf8");
-
-  // ── shows ────────────────────────────────────────────────
-  const showsRaw: any[] = Array.isArray(episodesRaw.meta?.shows) ? episodesRaw.meta.shows : [];
-  const showRows = showsRaw
-    .map((s, i) => ({ ...normalizeShow(s), sortOrder: i }))
-    .filter((s) => s.slug);
-  for (const row of showRows) {
-    try {
-      await db.insert(schema.shows).values(row).onConflictDoUpdate({
-        target: schema.shows.slug,
-        set: {
-          name: row.name,
-          network: row.network,
-          yearsLabel: row.yearsLabel,
-          startYear: row.startYear,
-          endYear: row.endYear,
-          totalEpisodes: row.totalEpisodes,
-          documented: row.documented,
-          gapNote: row.gapNote,
-          sortOrder: row.sortOrder,
-        },
-      });
-    } catch (e: any) {
-      errors.push({ table: "shows", id: row.slug, message: e?.message ?? String(e) });
-    }
-  }
-  rowsPerTable.shows = showRows.length;
-  console.log(`[import] shows upserted: ${showRows.length}`);
-
-  // build show_id lookup
-  const showsLookup = new Map<string, number>();
-  const allShows = await db.select().from(schema.shows);
-  for (const s of allShows) showsLookup.set(s.slug, s.id);
 
   // ── episodes (merge sources, dedup by id) ───────────────
   const merged: RawEpisode[] = [
@@ -87,199 +66,29 @@ async function main() {
   for (const raw of merged) {
     try {
       const n = normalizeEpisode(raw);
-      n.episode.showId = showsLookup.get(n.episode.showSlug) ?? null;
       if (seen.has(n.episode.id)) continue;
       seen.add(n.episode.id);
       norms.push(n);
       for (const w of n.warnings) errors.push({ table: "episodes", id: n.episode.id, message: w });
-    } catch (e: any) {
-      errors.push({ table: "episodes", id: (raw as any).id ?? "?", message: e?.message ?? String(e) });
+    } catch (e) {
+      errors.push({ table: "episodes", id: (raw as any).id ?? "?", message: message(e) });
     }
   }
   norms.sort((a, b) => (a.episode.id < b.episode.id ? -1 : a.episode.id > b.episode.id ? 1 : 0));
 
-  // upsert episodes in batches
-  let epOk = 0;
-  for (const batch of chunks(norms, BATCH)) {
-    try {
-      await db
-        .insert(schema.episodes)
-        .values(batch.map((n) => n.episode))
-        .onConflictDoUpdate({
-          target: schema.episodes.id,
-          set: {
-            showSlug: sql`EXCLUDED.show_slug`,
-            showId: sql`EXCLUDED.show_id`,
-            showName: sql`EXCLUDED.show_name`,
-            season: sql`EXCLUDED.season`,
-            episodeNumber: sql`EXCLUDED.episode_number`,
-            title: sql`EXCLUDED.title`,
-            airDateRaw: sql`EXCLUDED.air_date_raw`,
-            airDate: sql`EXCLUDED.air_date`,
-            airYear: sql`EXCLUDED.air_year`,
-            airMonth: sql`EXCLUDED.air_month`,
-            airPrecision: sql`EXCLUDED.air_precision`,
-            runtimeMinutes: sql`EXCLUDED.runtime_minutes`,
-            network: sql`EXCLUDED.network`,
-            streaming: sql`EXCLUDED.streaming`,
-            description: sql`EXCLUDED.description`,
-            confidence: sql`EXCLUDED.confidence`,
-            singleSource: sql`EXCLUDED.single_source`,
-            sources: sql`EXCLUDED.sources`,
-            sourceTitle: sql`NULL`,
-            sourceDescription: sql`NULL`,
-            updatedAt: sql`now()`,
-          },
-        });
-      epOk += batch.length;
-    } catch (e: any) {
-      // batch failed — fall back to row-by-row
-      for (const n of batch) {
-        try {
-          await db
-            .insert(schema.episodes)
-            .values(n.episode)
-            .onConflictDoUpdate({
-              target: schema.episodes.id,
-              set: {
-                title: n.episode.title,
-                airDateRaw: n.episode.airDateRaw,
-                airDate: n.episode.airDate,
-                airYear: n.episode.airYear,
-                airMonth: n.episode.airMonth,
-                airPrecision: n.episode.airPrecision,
-                description: n.episode.description,
-                showName: n.episode.showName,
-                streaming: n.episode.streaming,
-                sources: n.episode.sources,
-                confidence: n.episode.confidence,
-                singleSource: n.episode.singleSource,
-                season: n.episode.season,
-                episodeNumber: n.episode.episodeNumber,
-                sourceTitle: null,
-                sourceDescription: null,
-                updatedAt: sql`now()`,
-              },
-            });
-          epOk++;
-        } catch (ee: any) {
-          errors.push({ table: "episodes", id: n.episode.id, message: ee?.message ?? String(ee) });
-        }
-      }
-    }
-  }
-  rowsPerTable.episodes = epOk;
-  console.log(`[import] episodes upserted: ${epOk} / ${norms.length}`);
+  // Refuse bad source files before anything is written.
+  const failPct = (errors.length / Math.max(1, merged.length)) * 100;
+  console.log(`[import] source problems: ${errors.length} of ${merged.length} rows (${failPct.toFixed(2)}%), threshold ${FAIL_THRESHOLD_PCT}%`);
+  for (const e of errors.slice(0, 25)) console.log(`[import]   [${e.table}] ${e.id ?? ""} ${e.message}`);
+  if (failPct > FAIL_THRESHOLD_PCT) throw new Error("too many source problems; nothing was written");
 
-  // ── relational rows: delete-then-insert per episode batch ──
-  const epIds = norms.map((n) => n.episode.id);
-  let guestCount = 0,
-    recipeCount = 0,
-    topicCount = 0,
-    themeCount = 0,
-    tagCount = 0;
-  for (const idBatch of chunks(epIds, BATCH)) {
-    try {
-      await pg`DELETE FROM episode_guests WHERE episode_id = ANY(${idBatch})`;
-      await pg`DELETE FROM episode_recipes WHERE episode_id = ANY(${idBatch})`;
-      await pg`DELETE FROM episode_topics WHERE episode_id = ANY(${idBatch})`;
-      await pg`DELETE FROM episode_themes WHERE episode_id = ANY(${idBatch})`;
-      await pg`DELETE FROM episode_tags WHERE episode_id = ANY(${idBatch})`;
-    } catch (e: any) {
-      errors.push({ table: "relational-delete", message: e?.message ?? String(e) });
-    }
-  }
-  const allGuests = norms.flatMap((n) => n.guests);
-  const allRecipes = norms.flatMap((n) => n.recipes);
-  const allTopics = norms.flatMap((n) => n.topics);
-  const allThemes = norms.flatMap((n) => n.themes);
-  const allTags = norms.flatMap((n) => n.tags);
+  const showsRaw: any[] = Array.isArray(episodesRaw.meta?.shows) ? episodesRaw.meta.shows : [];
+  const showRows = showsRaw.map((s, i) => ({ ...normalizeShow(s), sortOrder: i })).filter((s) => s.slug);
 
-  for (const c of chunks(allGuests, BATCH)) {
-    if (!c.length) continue;
-    try {
-      await db.insert(schema.episodeGuests).values(c);
-      guestCount += c.length;
-    } catch (e: any) {
-      errors.push({ table: "episode_guests", message: e?.message ?? String(e) });
-    }
-  }
-  for (const c of chunks(allRecipes, BATCH)) {
-    if (!c.length) continue;
-    try {
-      await db.insert(schema.episodeRecipes).values(c);
-      recipeCount += c.length;
-    } catch (e: any) {
-      errors.push({ table: "episode_recipes", message: e?.message ?? String(e) });
-    }
-  }
-  // topics/themes/tags need conflict-do-nothing because of unique (episode_id, topic) etc.
-  for (const c of chunks(allTopics, BATCH)) {
-    if (!c.length) continue;
-    try {
-      await db.insert(schema.episodeTopics).values(c).onConflictDoNothing();
-      topicCount += c.length;
-    } catch (e: any) {
-      errors.push({ table: "episode_topics", message: e?.message ?? String(e) });
-    }
-  }
-  for (const c of chunks(allThemes, BATCH)) {
-    if (!c.length) continue;
-    try {
-      await db.insert(schema.episodeThemes).values(c).onConflictDoNothing();
-      themeCount += c.length;
-    } catch (e: any) {
-      errors.push({ table: "episode_themes", message: e?.message ?? String(e) });
-    }
-  }
-  for (const c of chunks(allTags, BATCH)) {
-    if (!c.length) continue;
-    try {
-      await db.insert(schema.episodeTags).values(c).onConflictDoNothing();
-      tagCount += c.length;
-    } catch (e: any) {
-      errors.push({ table: "episode_tags", message: e?.message ?? String(e) });
-    }
-  }
-  rowsPerTable.episode_guests = guestCount;
-  rowsPerTable.episode_recipes = recipeCount;
-  rowsPerTable.episode_topics = topicCount;
-  rowsPerTable.episode_themes = themeCount;
-  rowsPerTable.episode_tags = tagCount;
-  console.log(
-    `[import] relational: guests=${guestCount} recipes=${recipeCount} topics=${topicCount} themes=${themeCount} tags=${tagCount}`,
-  );
-
-  // ── mss_calendar_entries ────────────────────────────────
   const mssArr: any[] = Array.isArray(mssCal) ? mssCal : Array.isArray(mssCal?.episodes) ? mssCal.episodes : [];
-  const calRows = mssArr.map(normalizeCalendarEntry).filter((x): x is NonNullable<typeof x> => !!x);
-
-  // ensure episode_id refs exist
-  const existingIds = new Set((await db.select({ id: schema.episodes.id }).from(schema.episodes)).map((r) => r.id));
-  for (const r of calRows) if (r.episodeId && !existingIds.has(r.episodeId)) r.episodeId = null;
-
-  // wipe & insert
-  try {
-    await pg`TRUNCATE mss_calendar_entries RESTART IDENTITY`;
-  } catch (e: any) {
-    errors.push({ table: "mss_calendar_entries", message: e?.message ?? String(e) });
-  }
-  let calCount = 0;
-  // dedup by air_date
-  const calMap = new Map<string, (typeof calRows)[number]>();
-  for (const r of calRows) calMap.set(String(r.airDate), r);
-  const calUnique = Array.from(calMap.values());
-  for (const c of chunks(calUnique, BATCH)) {
-    if (!c.length) continue;
-    try {
-      await db.insert(schema.mssCalendarEntries).values(c).onConflictDoNothing();
-      calCount += c.length;
-    } catch (e: any) {
-      errors.push({ table: "mss_calendar_entries", message: e?.message ?? String(e) });
-    }
-  }
-  rowsPerTable.mss_calendar_entries = calCount;
-  console.log(`[import] calendar entries: ${calCount}`);
+  const calendar = mssArr.map(normalizeCalendarEntry).filter((x): x is NonNullable<typeof x> => !!x);
+  // One entry per day; the last one listed wins.
+  const calRows = [...new Map(calendar.map((r) => [String(r.airDate), r])).values()];
 
   // ── palette + design-system static content ─────────────
   const palettes = extractPalettesFromMarkdown(designMd);
@@ -313,120 +122,131 @@ async function main() {
     if (!combined.has(k)) combined.set(k, { ...p, sortOrder: pos++ });
   }
 
-  try {
-    await pg`TRUNCATE palette_colors RESTART IDENTITY`;
-    const rows = Array.from(combined.values());
-    for (const c of chunks(rows, BATCH)) {
-      await db.insert(schema.paletteColors).values(c).onConflictDoNothing();
+  const gapList: any[] = Array.isArray(episodesRaw.meta?.gaps) ? episodesRaw.meta.gaps : [];
+  const gapRows = gapList.map((g) =>
+    typeof g === "string"
+      ? { showSlug: null, season: null, gapReason: g, sourceNote: null }
+      : { showSlug: g.show_slug ?? null, season: g.season ?? null, gapReason: g.reason ?? g.note ?? String(g), sourceNote: g.source ?? null },
+  );
+
+  const content = [
+    { slug: "design-system-1990s", title: "1990s Martha Stewart Design System", bodyMd: designMd },
+    { slug: "gaps", title: "What we don't know yet", bodyMd: buildGapsMarkdown(episodesRaw.meta) },
+    {
+      slug: "home",
+      title: "Home",
+      bodyMd: "A complete record of Martha Stewart television, with the recipes and small good things they contained.",
+    },
+  ];
+
+  await pg.begin(async (tx) => {
+    // drizzle reads `options` from its client, and postgres.js leaves it off a transaction.
+    const db = drizzle(Object.assign(tx, { options: pg.options }) as unknown as postgres.Sql, { schema });
+
+    const insertAll = async <T>(table: string, rows: T[], insert: (batch: T[]) => PromiseLike<unknown>) => {
+      for (const batch of chunks(rows, BATCH)) await insert(batch);
+      rowsPerTable[table] = rows.length;
+    };
+
+    await insertAll("shows", showRows, (rows) =>
+      db.insert(schema.shows).values(rows).onConflictDoUpdate({
+        target: schema.shows.slug,
+        set: {
+          name: sql`EXCLUDED.name`,
+          network: sql`EXCLUDED.network`,
+          yearsLabel: sql`EXCLUDED.years_label`,
+          startYear: sql`EXCLUDED.start_year`,
+          endYear: sql`EXCLUDED.end_year`,
+          totalEpisodes: sql`EXCLUDED.total_episodes`,
+          documented: sql`EXCLUDED.documented`,
+          gapNote: sql`EXCLUDED.gap_note`,
+          sortOrder: sql`EXCLUDED.sort_order`,
+        },
+      }),
+    );
+
+    const showIds = new Map((await db.select().from(schema.shows)).map((s) => [s.slug, s.id]));
+    const episodeRows = norms.map((n) => ({ ...n.episode, showId: showIds.get(n.episode.showSlug) ?? null }));
+    await insertAll("episodes", episodeRows, (rows) =>
+      db.insert(schema.episodes).values(rows).onConflictDoUpdate({
+        target: schema.episodes.id,
+        set: {
+          showSlug: sql`EXCLUDED.show_slug`,
+          showId: sql`EXCLUDED.show_id`,
+          showName: sql`EXCLUDED.show_name`,
+          season: sql`EXCLUDED.season`,
+          episodeNumber: sql`EXCLUDED.episode_number`,
+          title: sql`EXCLUDED.title`,
+          airDateRaw: sql`EXCLUDED.air_date_raw`,
+          airDate: sql`EXCLUDED.air_date`,
+          airYear: sql`EXCLUDED.air_year`,
+          airMonth: sql`EXCLUDED.air_month`,
+          airPrecision: sql`EXCLUDED.air_precision`,
+          runtimeMinutes: sql`EXCLUDED.runtime_minutes`,
+          network: sql`EXCLUDED.network`,
+          streaming: sql`EXCLUDED.streaming`,
+          description: sql`EXCLUDED.description`,
+          confidence: sql`EXCLUDED.confidence`,
+          singleSource: sql`EXCLUDED.single_source`,
+          sources: sql`EXCLUDED.sources`,
+          sourceTitle: sql`NULL`,
+          sourceDescription: sql`NULL`,
+          updatedAt: sql`now()`,
+        },
+      }),
+    );
+
+    // Lists belonging to an episode are replaced whole.
+    const lists = [schema.episodeGuests, schema.episodeRecipes, schema.episodeTopics, schema.episodeThemes, schema.episodeTags];
+    for (const ids of chunks(norms.map((n) => n.episode.id), BATCH)) {
+      for (const table of lists) await db.delete(table).where(inArray(table.episodeId, ids));
     }
-    rowsPerTable.palette_colors = combined.size;
-    console.log(`[import] palette_colors: ${combined.size}`);
-  } catch (e: any) {
-    errors.push({ table: "palette_colors", message: e?.message ?? String(e) });
-  }
+    await insertAll("episode_guests", norms.flatMap((n) => n.guests), (rows) => db.insert(schema.episodeGuests).values(rows));
+    await insertAll("episode_recipes", norms.flatMap((n) => n.recipes), (rows) => db.insert(schema.episodeRecipes).values(rows));
+    await insertAll("episode_topics", norms.flatMap((n) => n.topics), (rows) => db.insert(schema.episodeTopics).values(rows).onConflictDoNothing());
+    await insertAll("episode_themes", norms.flatMap((n) => n.themes), (rows) => db.insert(schema.episodeThemes).values(rows).onConflictDoNothing());
+    await insertAll("episode_tags", norms.flatMap((n) => n.tags), (rows) => db.insert(schema.episodeTags).values(rows).onConflictDoNothing());
 
-  // static_content (design-system-1990s, gaps, home)
-  try {
-    await db
-      .insert(schema.staticContent)
-      .values({ slug: "design-system-1990s", title: "1990s Martha Stewart Design System", bodyMd: designMd })
-      .onConflictDoUpdate({
+    // DELETE, not TRUNCATE: its lock would hold every page's footer query until the commit.
+    const episodeIds = new Set((await db.select({ id: schema.episodes.id }).from(schema.episodes)).map((r) => r.id));
+    await db.delete(schema.mssCalendarEntries);
+    await insertAll(
+      "mss_calendar_entries",
+      calRows.map((r) => ({ ...r, episodeId: r.episodeId && episodeIds.has(r.episodeId) ? r.episodeId : null })),
+      (rows) => db.insert(schema.mssCalendarEntries).values(rows),
+    );
+
+    await db.delete(schema.paletteColors);
+    await insertAll("palette_colors", [...combined.values()], (rows) => db.insert(schema.paletteColors).values(rows).onConflictDoNothing());
+
+    await insertAll("static_content", content, (rows) =>
+      db.insert(schema.staticContent).values(rows).onConflictDoUpdate({
         target: schema.staticContent.slug,
-        set: { title: "1990s Martha Stewart Design System", bodyMd: designMd, updatedAt: sql`now()` },
-      });
+        set: { title: sql`EXCLUDED.title`, bodyMd: sql`EXCLUDED.body_md`, updatedAt: sql`now()` },
+      }),
+    );
 
-    const gapsMd = buildGapsMarkdown(episodesRaw.meta);
-    await db
-      .insert(schema.staticContent)
-      .values({ slug: "gaps", title: "What we don't know yet", bodyMd: gapsMd })
-      .onConflictDoUpdate({
-        target: schema.staticContent.slug,
-        set: { title: "What we don't know yet", bodyMd: gapsMd, updatedAt: sql`now()` },
-      });
+    await db.delete(schema.importGaps);
+    await insertAll("import_gaps", gapRows, (rows) => db.insert(schema.importGaps).values(rows));
 
-    const homeMd = "A complete record of Martha Stewart television, with the recipes and small good things they contained.";
-    await db
-      .insert(schema.staticContent)
-      .values({ slug: "home", title: "Home", bodyMd: homeMd })
-      .onConflictDoUpdate({ target: schema.staticContent.slug, set: { bodyMd: homeMd, updatedAt: sql`now()` } });
-    rowsPerTable.static_content = 3;
-  } catch (e: any) {
-    errors.push({ table: "static_content", message: e?.message ?? String(e) });
-  }
+    await regradeRows(tx);
 
-  // import_gaps
-  try {
-    await pg`TRUNCATE import_gaps RESTART IDENTITY`;
-    const gapList: any[] = Array.isArray(episodesRaw.meta?.gaps) ? episodesRaw.meta.gaps : [];
-    const gapRows = gapList.map((g) => {
-      if (typeof g === "string") {
-        const slugMatch = g.match(/^([A-Z][^(:]+)/);
-        return { showSlug: null, season: null, gapReason: g, sourceNote: null };
-      }
-      return {
-        showSlug: g.show_slug ?? null,
-        season: g.season ?? null,
-        gapReason: g.reason ?? g.note ?? String(g),
-        sourceNote: g.source ?? null,
-      };
+    await db.insert(schema.importRuns).values({
+      startedAt,
+      finishedAt: new Date(),
+      sourceFiles: ["episodes.json", "msl_s1s4.json", "msl_s5_s9.json", "mss_calendar.json", "1990s-martha-stewart-design-system.md"],
+      rowsPerTable,
+      errors,
+      errorLog: errors.slice(0, 200).map((e) => `[${e.table}] ${e.id ?? ""} ${e.message}`).join("\n"),
     });
-    if (gapRows.length) {
-      for (const c of chunks(gapRows, 200)) {
-        await db.insert(schema.importGaps).values(c);
-      }
-    }
-    rowsPerTable.import_gaps = gapRows.length;
-  } catch (e: any) {
-    errors.push({ table: "import_gaps", message: e?.message ?? String(e) });
-  }
-
-  // record the run
-  const finishedAt = new Date();
-  const errorLog = errors
-    .slice(0, 200)
-    .map((e) => `[${e.table}] ${e.id ?? ""} ${e.message}`)
-    .join("\n");
-  await db.insert(schema.importRuns).values({
-    startedAt,
-    finishedAt,
-    sourceFiles: [
-      "episodes.json",
-      "msl_s1s4.json",
-      "msl_s5_s9.json",
-      "mss_calendar.json",
-      "1990s-martha-stewart-design-system.md",
-    ],
-    rowsPerTable,
-    errors,
-    errorLog,
   });
-
-  // reconciliation report
-  try {
-    await mkdir("reports", { recursive: true });
-    await writeReconciliationReport({ db, pg, meta: episodesRaw.meta, rowsPerTable, errors, startedAt, finishedAt });
-  } catch (e: any) {
-    console.warn(`[import] report failed: ${e.message}`);
-  }
-
-  try {
-    await regrade(pg);
-  } catch (e: any) {
-    errors.push({ table: "regrade", message: e.message } as any);
-  }
-
   console.table(rowsPerTable);
-  const totalAttempted = merged.length + calUnique.length;
-  const failPct = (errors.length / Math.max(1, totalAttempted)) * 100;
-  console.log(`[import] errors=${errors.length} (${failPct.toFixed(2)}%) threshold=${FAIL_THRESHOLD_PCT}%`);
-  for (const e of errors.slice(0, 25)) {
-    console.log(`[import]   error: [${e.table}] ${e.id ?? ""} ${e.message}`);
-  }
-  if (errors.length > 25) console.log(`[import]   … ${errors.length - 25} more (see reconciliation report)`);
 
-  await pg.end();
-  const exitOk = failPct <= FAIL_THRESHOLD_PCT;
-  process.exit(exitOk ? 0 : 1);
+  try {
+    await writeReconciliationReport({ pg, meta: episodesRaw.meta, rowsPerTable, errors, startedAt, finishedAt: new Date() });
+  } catch (e) {
+    console.warn(`[import] the import is saved, but the report was not written: ${message(e)}`);
+  }
 }
 
 function buildGapsMarkdown(meta: any): string {
@@ -446,7 +266,9 @@ function buildGapsMarkdown(meta: any): string {
   return lines.join("\n");
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((e) => {
+    console.error("[import] failed, nothing was written:", e);
+    process.exit(1);
+  });
+}

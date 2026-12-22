@@ -1,0 +1,18 @@
+# Shows, topics and collections lead to one another and to their episodes.
+goto /shows
+expect text The Apprentice: Martha Stewart
+goto /shows/martha-stewart-living
+expect text 1993 to 2004
+expect no-text Wayback
+goto /topics
+expect text Garden and flowers
+goto /topics/christmas
+expect url /topics/christmas-episodes
+goto /topics/cookies?show=martha-bakes
+expect text episodes of Martha Bakes
+goto /topics/pets?page=99
+expect status 404
+goto /collections/thanksgiving-1
+expect url /collections/thanksgiving
+goto /collections/thanksgiving?page=99
+expect status 404

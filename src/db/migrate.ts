@@ -1,11 +1,4 @@
-import "dotenv/config";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
-import { drizzle } from "drizzle-orm/postgres-js";
-import { migrationClient } from "./client.js";
+import { runMigrations } from "./migrations.js";
 
-const sql = migrationClient();
-const db = drizzle(sql);
-
-await migrate(db, { migrationsFolder: "./drizzle" });
-await sql.end();
+await runMigrations();
 console.log("migrations applied");

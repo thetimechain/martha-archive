@@ -42,6 +42,31 @@ describe("parseEpisodeQuery", () => {
   });
 });
 
+describe("parseEpisodeQuery on hostile input", () => {
+  it("reads every grade through the confidence param", () => {
+    for (const g of ["confirmed", "single", "partial", "inferred"]) expect(parseEpisodeQuery({ confidence: g }).confidence).toBe(g);
+  });
+  it("counts a repeated value once", () => {
+    expect(parseEpisodeQuery({ topic: ["baking", "baking"], tag: "pie,pie" })).toMatchObject({ topic: ["baking"], tag: ["pie"] });
+  });
+  it("drops numbers out of range and strips NUL", () => {
+    const p = parseEpisodeQuery({ show: "msl", year: "99999999999", season: "99999999999", page: "9".repeat(30), q: "a\0b", guest: "\0" });
+    expect(p).toMatchObject({ year: undefined, season: undefined, q: "ab", guest: undefined });
+    expect(p.page).toBeLessThanOrEqual(100_000);
+  });
+});
+
+describe("limits on one address", () => {
+  it("keeps at most ten values of a filter", () => {
+    const many = Array.from({ length: 2600 }, (_, i) => `t${i}`).join(",");
+    const p = parseEpisodeQuery({ topic: many, show: many, tag: [many, many], theme: many });
+    for (const values of [p.topic, p.show, p.tag, p.theme]) expect(values).toHaveLength(10);
+  });
+  it("shortens a very long search", () => {
+    expect(parseEpisodeQuery({ q: "pie ".repeat(5000) }).q!.length).toBeLessThanOrEqual(100);
+  });
+});
+
 describe("calcLastPage", () => {
   it("returns 1 for empty results", () => {
     expect(calcLastPage(0, 24)).toBe(1);

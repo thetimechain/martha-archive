@@ -1,0 +1,17 @@
+# @mobile
+# The phone app says as little as the site does about what is not known.
+goto /m/episode/mst-msl9384v
+expect text May 23, 2002, inferred
+goto /m/episode/mb-s11e01
+expect text 2019
+expect no-text , 2019
+goto /m/episode/mss-s01e003
+expect text , inferred
+goto /m/about
+expect text episodes from 12 shows, 1986 to 2024
+expect text entries each stand for a weekday broadcast of The Martha Stewart Show
+expect text the date is worked out from the program code
+goto /m/show/martha-stewart-show
+expect text untitled broadcasts
+expect no-overflow
+expect no-errors

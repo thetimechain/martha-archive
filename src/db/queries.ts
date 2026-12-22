@@ -1,16 +1,12 @@
-import { sql as drizzleSql, eq, asc, desc } from "drizzle-orm";
+import { asc, desc } from "drizzle-orm";
 import { db, sql as pg } from "./client.js";
 import {
-  episodes,
   shows,
-  episodeGuests,
-  episodeRecipes,
-  episodeTopics,
-  episodeThemes,
-  episodeTags,
-  mslSegments,
   importRuns,
 } from "./schema.js";
+import { memoizeWithTtl } from "../lib/cache.js";
+import { GRADES, GRADE_LABEL, type Grade } from "../lib/honesty.js";
+import { likeContains } from "../lib/params.js";
 import type { EpisodeQuery } from "../lib/query.js";
 
 export type FacetEntry = { value: string; label: string; count: number };
@@ -52,6 +48,12 @@ export type EpisodeRow = {
   mst_match_score: string | null;
   mst_duration_seconds: number | null;
   provenance: string;
+  grade: Grade;
+  is_placeholder: boolean;
+  synopsis_generated: boolean;
+  number_disputed: boolean;
+  source_title: string | null;
+  source_description: string | null;
 };
 
 export type EpisodePageResult = {
@@ -66,13 +68,13 @@ function whereFor(p: EpisodeQuery, omit?: keyof EpisodeQuery) {
   if (p.show.length && omit !== "show") parts.push(pg`e.show_slug IN ${pg(p.show)}`);
   if (p.season !== undefined && omit !== "season") parts.push(pg`e.season = ${p.season}`);
   if (p.year !== undefined && omit !== "year") parts.push(pg`e.air_year = ${p.year}`);
-  if (p.confidence && omit !== "confidence") parts.push(pg`e.confidence = ${p.confidence}::confidence`);
+  if (p.confidence && omit !== "confidence") parts.push(pg`e.grade = ${p.confidence}`);
   if (p.q && omit !== "q") {
-    const t = `%${p.q.replace(/[%_]/g, "\\$&")}%`;
+    const t = likeContains(p.q);
     parts.push(pg`(e.title ILIKE ${t} OR e.description ILIKE ${t})`);
   }
   if (p.guest && omit !== "guest") {
-    const t = `%${p.guest}%`;
+    const t = likeContains(p.guest);
     parts.push(pg`EXISTS (SELECT 1 FROM episode_guests g WHERE g.episode_id = e.id AND g.name ILIKE ${t})`);
   }
   if (p.topic.length && omit !== "topic") {
@@ -165,11 +167,12 @@ export async function fetchFacets(p: EpisodeQuery): Promise<Facets> {
       ${tagW}
       GROUP BY et.tag ORDER BY c DESC LIMIT 60
     `,
-    pg<Array<{ confidence: string; c: number }>>`
-      SELECT e.confidence::text AS confidence, count(*)::int as c
+    pg<Array<{ grade: Grade; c: number }>>`
+      SELECT e.grade, count(*)::int as c
       FROM episodes e
       ${confW}
-      GROUP BY e.confidence ORDER BY c DESC
+      AND e.grade IS NOT NULL
+      GROUP BY e.grade
     `,
   ]);
 
@@ -192,93 +195,10 @@ export async function fetchFacets(p: EpisodeQuery): Promise<Facets> {
     topics: topicsFacet.map((r) => ({ value: r.topic, label: r.topic, count: Number(r.c) })),
     themes: themesFacet.map((r) => ({ value: r.theme, label: r.theme, count: Number(r.c) })),
     tags: tagsFacet.map((r) => ({ value: r.tag, label: r.tag, count: Number(r.c) })),
-    confidences: confidenceFacet.map((r) => ({ value: r.confidence, label: r.confidence, count: Number(r.c) })),
-  };
-}
-
-export async function fetchEpisodeById(id: string): Promise<EpisodeRow | null> {
-  const rows = await pg<EpisodeRow[]>`SELECT * FROM episodes WHERE id = ${id} LIMIT 1`;
-  return rows[0] ?? null;
-}
-
-export async function fetchEpisodeDetail(id: string) {
-  const ep = await fetchEpisodeById(id);
-  if (!ep) return null;
-  const showRows = ep.show_slug
-    ? await pg<Array<typeof shows.$inferSelect>>`SELECT * FROM shows WHERE slug = ${ep.show_slug} LIMIT 1`
-    : [];
-  const show = showRows[0] ?? null;
-  const [guests, recipes, topics, themes, tags, segments, entities] = await Promise.all([
-    db.select().from(episodeGuests).where(eq(episodeGuests.episodeId, id)).orderBy(asc(episodeGuests.position)),
-    db.select().from(episodeRecipes).where(eq(episodeRecipes.episodeId, id)).orderBy(asc(episodeRecipes.position)),
-    db.select().from(episodeTopics).where(eq(episodeTopics.episodeId, id)),
-    db.select().from(episodeThemes).where(eq(episodeThemes.episodeId, id)),
-    db.select().from(episodeTags).where(eq(episodeTags.episodeId, id)),
-    db.select().from(mslSegments).where(eq(mslSegments.episodeId, id)).orderBy(asc(mslSegments.position)),
-    // People & places credited to this episode by the entity pipeline (curated allowlists,
-    // manual credits, and the LLM segment extraction). `context` is the verbatim segment line.
-    pg<Array<{ slug: string; name: string; kind: string; entity_type: string; context: string | null }>>`
-      SELECT me.slug, me.name, me.kind, me.entity_type, mee.context
-      FROM mst_episode_entities mee
-      JOIN mst_entities me ON me.slug = mee.entity_slug
-      WHERE mee.episode_id = ${id}
-      ORDER BY me.entity_type, me.name
-    `,
-  ]);
-
-  let prev: EpisodeRow | null = null;
-  let next: EpisodeRow | null = null;
-  if (ep.show_slug && ep.season !== null && ep.episode_number !== null) {
-    const prevRows = await pg<EpisodeRow[]>`
-      SELECT * FROM episodes
-      WHERE show_slug = ${ep.show_slug} AND season = ${ep.season} AND episode_number < ${ep.episode_number}
-      ORDER BY episode_number DESC LIMIT 1
-    `;
-    prev = prevRows[0] ?? null;
-    const nextRows = await pg<EpisodeRow[]>`
-      SELECT * FROM episodes
-      WHERE show_slug = ${ep.show_slug} AND season = ${ep.season} AND episode_number > ${ep.episode_number}
-      ORDER BY episode_number ASC LIMIT 1
-    `;
-    next = nextRows[0] ?? null;
-  }
-
-  return {
-    ep: {
-      ...ep,
-      showSlug: ep.show_slug,
-      showId: ep.show_id,
-      showName: ep.show_name,
-      season: ep.season,
-      episodeNumber: ep.episode_number,
-      airDate: ep.air_date,
-      airYear: ep.air_year,
-      airMonth: ep.air_month,
-      airPrecision: ep.air_precision,
-      runtimeMinutes: ep.runtime_minutes,
-      singleSource: ep.single_source,
-      grade: (ep as any).grade,
-      isPlaceholder: (ep as any).is_placeholder,
-      synopsisGenerated: (ep as any).synopsis_generated,
-      numberDisputed: (ep as any).number_disputed,
-      sourceTitle: (ep as any).source_title,
-    } as any,
-    disputedWith: (ep as any).number_disputed
-      ? await pg<Array<{ id: string; title: string }>>`
-          SELECT id, title FROM episodes
-          WHERE show_slug = ${ep.show_slug} AND season = ${ep.season} AND episode_number = ${ep.episode_number} AND id <> ${ep.id}
-          ORDER BY id`
-      : [],
-    show,
-    guests,
-    recipes,
-    topics,
-    themes,
-    tags,
-    segments,
-    entities,
-    prev,
-    next,
+    confidences: GRADES.flatMap((g) => {
+      const row = confidenceFacet.find((r) => r.grade === g);
+      return row ? [{ value: g, label: GRADE_LABEL[g], count: Number(row.c) }] : [];
+    }),
   };
 }
 
@@ -295,43 +215,6 @@ export async function fetchShowCoverage(): Promise<Map<string, { titled: number;
 export async function fetchShows() {
   return db.select().from(shows).orderBy(asc(shows.sortOrder), asc(shows.name));
 }
-export async function fetchShowBySlug(slug: string) {
-  const rows = await db.select().from(shows).where(eq(shows.slug, slug)).limit(1);
-  return rows[0] ?? null;
-}
-
-export async function fetchShowSeasons(slug: string) {
-  return pg<Array<{ season: number; ep_count: number; season_start: string | null; documented: number }>>`
-    SELECT season, MIN(air_date)::text AS season_start, COUNT(*)::int AS ep_count,
-           SUM(CASE WHEN grade = 'confirmed' THEN 1 ELSE 0 END)::int AS documented
-    FROM episodes WHERE show_slug = ${slug} AND season IS NOT NULL
-    GROUP BY season ORDER BY season
-  `;
-}
-
-export async function fetchTopTags(limit = 30) {
-  const rows = await pg<Array<{ tag: string; c: number }>>`
-    SELECT tag, count(*)::int as c FROM episode_tags
-    GROUP BY tag ORDER BY c DESC LIMIT ${limit}
-  `;
-  return rows.map((r) => ({ tag: r.tag, count: Number(r.c) }));
-}
-
-export async function fetchCalendarYear(year: number) {
-  return pg<Array<{
-    air_date: string;
-    episode_id: string | null;
-    title: string | null;
-    ep_title: string | null;
-    inferred: boolean | null;
-  }>>`
-    SELECT to_char(mce.air_date, 'YYYY-MM-DD') as air_date, mce.episode_id, mce.title, e.title as ep_title, e.is_placeholder as inferred
-    FROM mss_calendar_entries mce
-    LEFT JOIN episodes e ON e.id = mce.episode_id
-    WHERE EXTRACT(YEAR FROM mce.air_date) = ${year}
-    ORDER BY mce.air_date
-  `;
-}
 
 export async function fetchCalendarYearsAvailable(): Promise<number[]> {
   const rows = await pg<Array<{ y: number }>>`
@@ -341,17 +224,15 @@ export async function fetchCalendarYearsAvailable(): Promise<number[]> {
   return rows.map((r) => Number(r.y));
 }
 
-export async function fetchLastImport() {
+// Every page's footer reads these two, and they change only when an import runs.
+const FOOTER_TTL_MS = 3 * 60 * 1000;
+
+export const fetchLastImport = memoizeWithTtl(async () => {
   const rows = await db.select().from(importRuns).orderBy(desc(importRuns.id)).limit(1);
   return rows[0] ?? null;
-}
+}, FOOTER_TTL_MS);
 
-export async function fetchGradeCounts(): Promise<Record<string, number>> {
-  const rows = await pg<Array<{ grade: string | null; c: number }>>`SELECT grade, count(*)::int AS c FROM episodes GROUP BY grade`;
-  return Object.fromEntries(rows.map((r) => [r.grade ?? "ungraded", Number(r.c)]));
-}
-
-export async function fetchRowCounts(): Promise<Record<string, number>> {
+export const fetchRowCounts = memoizeWithTtl(async (): Promise<Record<string, number>> => {
   const r = await pg<Array<{ t: string; c: number }>>`
     SELECT 'shows' as t, count(*)::int as c FROM shows UNION ALL
     SELECT 'episodes', count(*)::int FROM episodes UNION ALL
@@ -368,314 +249,4 @@ export async function fetchRowCounts(): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const row of r) out[row.t] = Number(row.c);
   return out;
-}
-
-export async function fetchTopGuests(limit = 30) {
-  const rows = await pg<Array<{ name: string; c: number }>>`
-    SELECT name, count(*)::int as c FROM episode_guests
-    GROUP BY name ORDER BY c DESC LIMIT ${limit}
-  `;
-  return rows.map((r) => ({ name: r.name, count: Number(r.c) }));
-}
-
-export async function fetchNotableEpisodes(showSlug: string, limit = 6): Promise<EpisodeRow[]> {
-  return pg<EpisodeRow[]>`
-    SELECT e.* FROM episodes e
-    LEFT JOIN (SELECT episode_id, count(*) as c FROM episode_tags GROUP BY episode_id) t ON t.episode_id = e.id
-    WHERE e.show_slug = ${showSlug}
-    ORDER BY COALESCE(t.c, 0) DESC, e.air_date DESC
-    LIMIT ${limit}
-  `;
-}
-
-// ─── Unified people index ────────────────────────────────────────────────────
-// Pulls from `mst_entities` (vhx-derived MSL TV contributors and chefs) AND
-// `episode_guests` (seed celebrity guests from MSS / Snoop / Cooking School etc.)
-// into a single roster, deduped by normalized slug.
-
-export type UnifiedPerson = {
-  slug: string;
-  name: string;
-  kind: string;        // contributor | chef | family | guest | celebrity
-  role: string | null;
-  total: number;       // total appearances across sources
-  mst_count: number;   // mentions in MSL TV (mst_entities)
-  guest_count: number; // appearances in episode_guests
-  shows: string[];     // distinct show slugs the person appeared on
-};
-
-// Aliases that collapse two names into one canonical slug.
-// Left = how it appears in `episode_guests`; right = the canonical slug we keep
-// (matching the slug already stored in `mst_entities`).
-const PERSON_ALIASES: Record<string, string> = {
-  "martha-kostyra": "mrs-kostyra",
-};
-
-function slugify(s: string): string {
-  return s.toLowerCase()
-    .replace(/['`’]/g, "")
-    .replace(/&/g, "and")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-function canonicalSlug(rawSlug: string): string {
-  return PERSON_ALIASES[rawSlug] ?? rawSlug;
-}
-
-export async function fetchUnifiedPeople(): Promise<UnifiedPerson[]> {
-  const [mstRows, guestRows] = await Promise.all([
-    pg<Array<{ slug: string; name: string; kind: string; role: string | null; mentions: number; shows: string[] }>>`
-      SELECT me.slug, me.name, me.kind, me.role, me.mentions,
-        COALESCE(
-          (SELECT array_agg(DISTINCT e.show_slug)
-           FROM mst_episode_entities mee JOIN episodes e ON e.id = mee.episode_id
-           WHERE mee.entity_slug = me.slug),
-          '{}'::text[]
-        ) AS shows
-      FROM mst_entities me
-      WHERE me.entity_type = 'person'
-    `,
-    pg<Array<{ name: string; role: string | null; c: number; shows: string[] }>>`
-      SELECT g.name,
-        (array_agg(g.role) FILTER (WHERE g.role IS NOT NULL AND g.role <> ''))[1] AS role,
-        count(*)::int AS c,
-        array_agg(DISTINCT e.show_slug) AS shows
-      FROM episode_guests g
-      JOIN episodes e ON e.id = g.episode_id
-      GROUP BY g.name
-    `,
-  ]);
-
-  const bySlug = new Map<string, UnifiedPerson>();
-
-  for (const r of mstRows) {
-    const slug = canonicalSlug(r.slug);
-    bySlug.set(slug, {
-      slug, name: r.name, kind: r.kind, role: r.role,
-      total: r.mentions, mst_count: r.mentions, guest_count: 0,
-      shows: r.shows ?? [],
-    });
-  }
-
-  for (const r of guestRows) {
-    const slug = canonicalSlug(slugify(r.name));
-    const existing = bySlug.get(slug);
-    if (existing) {
-      existing.guest_count = r.c;
-      existing.total += r.c;
-      // Merge show list
-      const shows = new Set([...existing.shows, ...(r.shows ?? [])]);
-      existing.shows = [...shows];
-      // Prefer the richer/longer role description
-      if ((!existing.role || existing.role.length < 30) && r.role) existing.role = r.role;
-    } else {
-      bySlug.set(slug, {
-        slug, name: r.name,
-        kind: r.role && /chef|caterer|cookbook|baker/i.test(r.role) ? "chef" : "celebrity",
-        role: r.role, total: r.c, mst_count: 0, guest_count: r.c,
-        shows: r.shows ?? [],
-      });
-    }
-  }
-
-  return [...bySlug.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
-}
-
-export type PersonAppearance = {
-  episode_id: string;
-  title: string;
-  show_slug: string;
-  show_name: string | null;
-  season: number | null;
-  air_year: number | null;
-  photo_url: string | null;
-  context: string | null;
-  source: string;
-};
-
-// ─── Featured "On this day" tile for the /episodes archive ──────────────────
-//
-// Returns a random episode that aired on today's date (any year) — preferring
-// ones with a real photograph. Falls back to "this week in <year>" if no
-// exact-day match exists. Used by /episodes to replace the boring first tile.
-
-export type FeaturedTile = {
-  id: string;
-  title: string;
-  show_slug: string;
-  show_name: string | null;
-  air_year: number | null;
-  air_date: string | null;
-  photo_url: string | null;
-  /** "on-this-day" | "this-week" — drives the eyebrow text */
-  bucket: "on-this-day" | "this-week";
-  /** how many days off from today (0 for on-this-day, 1-7 for this-week) */
-  days_off: number;
-};
-
-export async function fetchFeaturedTile(month: number, day: number): Promise<FeaturedTile | null> {
-  // Defensive: if month=2 day=29 in a non-leap calendar year, clamp to day=28 for
-  // the day-of-year computation. The exact-day query below is unaffected — it
-  // filters on (month, day) directly and naturally returns empty in non-leap years.
-  // Only the make_date in the ±3-day fallback needs guarding.
-  const currentYear = new Date().getUTCFullYear();
-  const isLeap = (currentYear % 4 === 0 && currentYear % 100 !== 0) || (currentYear % 400 === 0);
-  const safeDay = (month === 2 && day === 29 && !isLeap) ? 28 : day;
-
-  // Try exact-day matches first — preferring those with photos.
-  const exact = await pg<Array<{
-    id: string; title: string; show_slug: string; show_name: string | null;
-    air_year: number | null; air_date: string | null; photo_url: string | null;
-  }>>`
-    SELECT id, title, show_slug, show_name, air_year, air_date::text AS air_date, photo_url
-    FROM episodes
-    WHERE air_precision = 'day' AND NOT is_placeholder
-      AND EXTRACT(MONTH FROM air_date)::int = ${month}
-      AND EXTRACT(DAY   FROM air_date)::int = ${day}
-    ORDER BY (photo_url IS NOT NULL) DESC, random()
-    LIMIT 24
-  `;
-  if (exact.length > 0) {
-    // Prefer the photo-having ones; if none have photos, take any.
-    const withPhoto = exact.filter((e) => e.photo_url);
-    const pool = withPhoto.length > 0 ? withPhoto : exact;
-    const pick = pool[Math.floor(Math.random() * pool.length)]!;
-    return { ...pick, bucket: "on-this-day", days_off: 0 };
-  }
-
-  // Fallback: episodes within ±3 days. Same photo-preference.
-  const week = await pg<Array<{
-    id: string; title: string; show_slug: string; show_name: string | null;
-    air_year: number | null; air_date: string | null; photo_url: string | null;
-    days_off: number;
-  }>>`
-    WITH today_doy AS (
-      SELECT EXTRACT(DOY FROM make_date(EXTRACT(YEAR FROM CURRENT_DATE)::int, ${month}, ${safeDay}))::int AS doy
-    )
-    SELECT id, title, show_slug, show_name, air_year, air_date::text AS air_date, photo_url,
-           LEAST(
-             abs(EXTRACT(DOY FROM air_date)::int - (SELECT doy FROM today_doy)),
-             365 - abs(EXTRACT(DOY FROM air_date)::int - (SELECT doy FROM today_doy))
-           )::int AS days_off
-    FROM episodes
-    WHERE air_precision = 'day' AND NOT is_placeholder
-      AND LEAST(
-            abs(EXTRACT(DOY FROM air_date)::int - (SELECT doy FROM today_doy)),
-            365 - abs(EXTRACT(DOY FROM air_date)::int - (SELECT doy FROM today_doy))
-          ) <= 3
-    ORDER BY (photo_url IS NOT NULL) DESC, days_off ASC, random()
-    LIMIT 24
-  `;
-  if (week.length > 0) {
-    const withPhoto = week.filter((e) => e.photo_url);
-    const pool = withPhoto.length > 0 ? withPhoto : week;
-    const pick = pool[Math.floor(Math.random() * pool.length)]!;
-    return { ...pick, bucket: "this-week", days_off: pick.days_off };
-  }
-
-  return null;
-}
-
-// ─── On this day in Martha history ──────────────────────────────────────────
-export type OnThisDayRow = {
-  id: string;
-  title: string;
-  show_slug: string;
-  show_name: string | null;
-  air_year: number | null;
-  air_date: string | null;
-  photo_url: string | null;
-};
-
-export async function fetchOnThisDay(month: number, day: number): Promise<OnThisDayRow[]> {
-  return pg<OnThisDayRow[]>`
-    SELECT id, title, show_slug, show_name, air_year, air_date::text AS air_date, photo_url
-    FROM episodes
-    WHERE air_precision = 'day' AND NOT is_placeholder
-      AND EXTRACT(MONTH FROM air_date)::int = ${month}
-      AND EXTRACT(DAY   FROM air_date)::int = ${day}
-    ORDER BY air_year ASC NULLS LAST, title ASC
-  `;
-}
-
-// ─── Entity connections (used by /people/:slug and /places/:slug) ───────────
-//
-// "Often appeared with X" — entities that share ≥ 2 episodes with the subject,
-// drawn from mst_episode_entities. Cross-type intentionally (a person's page
-// may surface a closely-linked place and vice-versa).
-
-export type Connection = {
-  slug: string;
-  name: string;
-  kind: string;
-  entity_type: string;
-  role: string | null;
-  shared: number;
-};
-
-export async function fetchConnections(slug: string, limit = 10): Promise<Connection[]> {
-  // PERSON_ALIASES collapses dual identities for people (Martha Kostyra vs Mrs. Kostyra);
-  // for place slugs it's a no-op pass-through, so this single call covers both entity types.
-  const canonical = canonicalSlug(slug);
-  const rows = await pg<Connection[]>`
-    SELECT other.slug, other.name, other.kind, other.entity_type, other.role,
-           count(*)::int AS shared
-    FROM mst_episode_entities me1
-    JOIN mst_episode_entities me2
-      ON me1.episode_id = me2.episode_id
-     AND me1.entity_slug <> me2.entity_slug
-    JOIN mst_entities other ON other.slug = me2.entity_slug
-    WHERE me1.entity_slug = ${canonical}
-      AND other.mentions > 0
-    GROUP BY other.slug, other.name, other.kind, other.entity_type, other.role
-    HAVING count(*) >= 2
-    ORDER BY shared DESC, other.mentions DESC, other.name ASC
-    LIMIT ${limit}
-  `;
-  return rows;
-}
-
-export async function fetchPersonDetail(slug: string): Promise<{ person: UnifiedPerson | null; appearances: PersonAppearance[] }> {
-  // Resolve aliases backwards too — if user lands on /people/martha-kostyra, look up /people/mrs-kostyra.
-  const canonical = canonicalSlug(slug);
-  const people = await fetchUnifiedPeople();
-  const person = people.find((p) => p.slug === canonical) ?? null;
-  if (!person) return { person: null, appearances: [] };
-
-  // Resolve aliases forwards to find every name that maps to this slug.
-  const aliasNames = new Set<string>();
-  aliasNames.add(person.name);
-  for (const [aliasRaw, canon] of Object.entries(PERSON_ALIASES)) {
-    if (canon === canonical) aliasNames.add(aliasRaw);
-  }
-
-  // Pull from both sources for the detail view.
-  const [mstApps, guestApps] = await Promise.all([
-    pg<PersonAppearance[]>`
-      SELECT e.id AS episode_id, e.title, e.show_slug, e.show_name,
-        e.season, e.air_year, e.photo_url, mee.context, 'mst_entity' AS source
-      FROM mst_episode_entities mee
-      JOIN episodes e ON e.id = mee.episode_id
-      WHERE mee.entity_slug = ${canonical}
-    `,
-    pg<PersonAppearance[]>`
-      SELECT e.id AS episode_id, e.title, e.show_slug, e.show_name,
-        e.season, e.air_year, e.photo_url, g.role AS context, 'episode_guest' AS source
-      FROM episode_guests g
-      JOIN episodes e ON e.id = g.episode_id
-      WHERE g.name = ANY(${pg.array([...aliasNames])}::text[])
-    `,
-  ]);
-
-  // Dedupe by episode_id (an episode might be tagged in both sources)
-  const seen = new Set<string>();
-  const combined: PersonAppearance[] = [];
-  for (const a of [...mstApps, ...guestApps]) {
-    if (seen.has(a.episode_id)) continue;
-    seen.add(a.episode_id);
-    combined.push(a);
-  }
-  combined.sort((a, b) => (b.air_year ?? 0) - (a.air_year ?? 0) || a.title.localeCompare(b.title));
-  return { person, appearances: combined };
-}
+}, FOOTER_TTL_MS);

@@ -1,8 +1,9 @@
 import "dotenv/config";
 import { regradeAll, type GradeInput } from "../lib/honesty.js";
+import { BIOGRAPHIES, LISTING_TYPOS } from "../lib/reviewed-text.js";
 import { parseAirDate } from "./normalize.js";
 
-type Pg = import("postgres").Sql;
+type Pg = import("postgres").Sql | import("postgres").TransactionSql;
 
 /** Recomputes grade, placeholder, synopsis, year-only and disputed-number columns over every row, including rows the seed import never touches. */
 export async function regrade(pg: Pg) {
@@ -20,10 +21,11 @@ export async function regrade(pg: Pg) {
       season: number | null;
       episode_number: number | null;
       tags: string[] | null;
+      provenance: string | null;
     }[]
   >`
     SELECT e.id, e.show_slug, COALESCE(e.source_title, e.title) AS title, COALESCE(e.source_description, e.description) AS description, e.confidence::text AS confidence, e.single_source,
-           to_char(e.air_date, 'YYYY-MM-DD') AS air_date, e.air_date_raw, e.air_precision, e.season, e.episode_number,
+           to_char(e.air_date, 'YYYY-MM-DD') AS air_date, e.air_date_raw, e.air_precision, e.season, e.episode_number, e.provenance,
            (SELECT array_agg(t.tag) FROM episode_tags t WHERE t.episode_id = e.id) AS tags
     FROM episodes e`;
   const input: GradeInput[] = rows.map((r) => ({
@@ -39,8 +41,9 @@ export async function regrade(pg: Pg) {
     season: r.season,
     episodeNumber: r.episode_number,
     tags: r.tags ?? [],
+    provenance: r.provenance,
   }));
-  const { out, disputes, yearOnly } = regradeAll(input);
+  const { out, disputes, yearOnly, monthOnly } = regradeAll(input);
   const original = new Map(input.map((r) => [r.id, r]));
   const sourceTitle = out.map((o) => (o.title !== original.get(o.id)!.title ? original.get(o.id)!.title : ""));
   const sourceDescription = out.map((o) => (o.description !== original.get(o.id)!.description ? (original.get(o.id)!.description ?? "") : ""));
@@ -75,16 +78,26 @@ export async function regrade(pg: Pg) {
   await pg`DELETE FROM episode_topics WHERE episode_id IN (SELECT id FROM episodes WHERE is_placeholder)`;
   await pg`DELETE FROM episode_themes WHERE episode_id IN (SELECT id FROM episodes WHERE is_placeholder)`;
   await pg`DELETE FROM episode_tags WHERE tag <> 'unconfirmed' AND episode_id IN (SELECT id FROM episodes WHERE is_placeholder)`;
+  for (const [slug, text] of Object.entries(BIOGRAPHIES)) await pg`UPDATE mst_entities SET role = ${text} WHERE slug = ${slug} AND role IS DISTINCT FROM ${text}`;
+  for (const [listed, meant] of LISTING_TYPOS) {
+    const like = `%${listed}%`;
+    await pg`UPDATE mst_collection_items SET description = replace(description, ${listed}, ${meant}) WHERE description LIKE ${like}`;
+    await pg`UPDATE mst_entities SET name = replace(name, ${listed}, ${meant}) WHERE name LIKE ${like}`;
+    await pg`UPDATE mst_episode_entities SET context = replace(context, ${listed}, ${meant}) WHERE context LIKE ${like}`;
+  }
   const counts: Record<string, number> = {};
   for (const o of out) counts[o.grade] = (counts[o.grade] ?? 0) + 1;
-  console.log(`[regrade] ${out.length} rows: ${JSON.stringify(counts)}; year-only ${yearOnly}; generated synopses ${out.filter((o) => o.synopsisGenerated).length}`);
+  console.log(`[regrade] ${out.length} rows: ${JSON.stringify(counts)}; year-only ${yearOnly}; month-only ${monthOnly}; generated synopses ${out.filter((o) => o.synopsisGenerated).length}`);
   for (const ids of disputes) console.log(`[regrade] disputed episode number, both kept: ${ids.join(", ")}`);
-  return { counts, disputes, yearOnly };
+  return { counts, disputes, yearOnly, monthOnly };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { migrationClient } = await import("../db/client.js");
   const pg = migrationClient();
-  await regrade(pg);
-  await pg.end();
+  try {
+    await pg.begin((tx) => regrade(tx));
+  } finally {
+    await pg.end();
+  }
 }

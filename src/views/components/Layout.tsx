@@ -1,9 +1,10 @@
 import type { FC, PropsWithChildren } from "hono/jsx";
+import { raw } from "hono/html";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
-import { Header } from "./Header.js";
+import { Header, type Section } from "./Header.js";
 import { Footer } from "./Footer.js";
 import { safeJsonForScriptTag } from "../../lib/safe-json.js";
 import { canonical as absoluteUrl } from "../../lib/seo.js";
@@ -30,6 +31,7 @@ function computeBuildId(): string {
 }
 
 const BUILD_ID = computeBuildId();
+const SITE = "Martha: An Archive";
 
 export type OG = {
   title: string;
@@ -48,37 +50,50 @@ export const Layout: FC<
     jsonLd?: object | object[];
     footerMeta?: { lastImport?: string; episodeCount?: number };
     head?: any;
+    /** Which primary section the page belongs to. */
+    section?: Section;
+    /** Current search text, echoed in the header search box. */
+    q?: string;
+    /** Extra stylesheets in public/styles, by name without extension. */
+    styles?: string[];
+    /** Keep out of search engines (filtered lists, inferred placeholders). */
+    noindex?: boolean;
     /** Render without site header/footer; body locks to 100dvh, no scroll.
      *  Used by immersive views like /places/map. */
     bare?: boolean;
   }>
-> = ({ title, description, og, canonical, jsonLd, footerMeta, head, bare, children }) => {
-  const fullTitle = title.startsWith("Martha") ? title : `${title} — Martha: An Archive`;
+> = ({ title, description, og, canonical, jsonLd, footerMeta, head, section, q, styles, noindex, bare, children }) => {
+  const fullTitle = title.endsWith(SITE) ? title : `${title} — ${SITE}`;
   const ldArray = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
   return (
-    <html lang="en">
+    <>
+      {raw("<!DOCTYPE html>")}
+      <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{fullTitle}</title>
         {description && <meta name="description" content={description} />}
         {canonical && <link rel="canonical" href={canonical} />}
+        {noindex && <meta name="robots" content="noindex, follow" />}
+        <meta name="theme-color" content="#F5F0E4" />
+        <link rel="preload" href="/static/fonts/LibreCaslonText-Regular.woff2" as="font" type="font/woff2" crossorigin="" />
+        <link rel="preload" href="/static/fonts/CormorantGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin="" />
         <meta property="og:title" content={og?.title ?? fullTitle} />
         {(og?.description ?? description) && <meta property="og:description" content={og?.description ?? description} />}
         {(og?.url ?? canonical) && <meta property="og:url" content={og?.url ?? canonical} />}
         <meta property="og:type" content={og?.type ?? "website"} />
         <meta property="og:site_name" content="Martha: An Archive" />
-        <meta property="og:image" content={og?.image ?? absoluteUrl("/static/og-wordmark.png")} />
+        <meta property="og:image" content={og?.image ?? absoluteUrl("/static/icons/og-wordmark.png")} />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={og?.title ?? fullTitle} />
         {(og?.description ?? description) && <meta name="twitter:description" content={og?.description ?? description} />}
-        <meta name="twitter:image" content={og?.image ?? absoluteUrl("/static/og-wordmark.png")} />
+        <meta name="twitter:image" content={og?.image ?? absoluteUrl("/static/icons/og-wordmark.png")} />
         <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
-        <link rel="stylesheet" href={`/static/styles/tokens.css?v=${BUILD_ID}`} />
-        <link rel="stylesheet" href={`/static/styles/base.css?v=${BUILD_ID}`} />
-        <link rel="stylesheet" href={`/static/styles/typography.css?v=${BUILD_ID}`} />
-        <link rel="stylesheet" href={`/static/styles/components.css?v=${BUILD_ID}`} />
-        <link rel="stylesheet" href={`/static/styles/layout.css?v=${BUILD_ID}`} />
+        <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/icon-180.png" />
+        {["tokens", "base", "typography", "components", "layout", "site", ...(styles ?? [])].map((name) => (
+          <link rel="stylesheet" href={`/static/styles/${name}.css?v=${BUILD_ID}`} />
+        ))}
         {ldArray.map((ld) => (
           <script
             type="application/ld+json"
@@ -89,10 +104,16 @@ export const Layout: FC<
         {head}
       </head>
       <body class={bare ? "body--bare" : undefined}>
-        {!bare && <Header />}
-        <main id="main">{children}</main>
+        <a class="skip-link" href="#main">
+          Skip to the content
+        </a>
+        {!bare && <Header section={section} q={q} />}
+        <main id="main" tabindex={-1}>
+          {children}
+        </main>
         {!bare && <Footer meta={footerMeta} />}
       </body>
     </html>
+    </>
   );
 };

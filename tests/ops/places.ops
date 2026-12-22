@@ -1,0 +1,22 @@
+# Places by kind, a place, and the same places on the map.
+goto /places
+tap "link:Gardens, parks and zoos"
+expect url kind=gardens
+expect count details.fold[open] >=1
+tap link:Map
+expect url /places/map?kind=gardens
+expect count .leaflet-container 1
+expect count ".atlas-chips [aria-pressed=true][data-group=gardens]" 1
+tap css:.atlas-chips>[data-group=farms]
+expect text on the map.
+expect count ".leaflet-marker-icon" >=5
+tap css:.atlas-chips>[data-group=homes]
+expect url kind=homes
+tap css:.atlas-pin
+expect visible css:#atlas-panel>h2
+goto /places/field-trip-best-cellars
+expect url /places/best-cellars
+goto /places/parrots-of-the-world
+expect visible "link:See episodes with Marc Morrone"
+goto /places/nowhere-at-all
+expect status 404

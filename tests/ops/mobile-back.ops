@@ -1,0 +1,30 @@
+# @mobile
+# In the phone app, Back returns to the page, place and link that were left.
+goto /m/
+expect visible css:.more-btn
+tap css:.more-btn
+expect scrolled 1000
+tap css:.tab-bar__item[href="/m/about"]
+expect focus heading:About
+expect title About
+expect visible css:.tab-bar__item[href="/m/about"][aria-current="page"]
+back
+expect url /m/
+expect scrolled 1000
+# A random episode takes the place of /m/random, so Back does not draw another.
+tap css:.tab-bar__item[href="/m/random"]
+expect url /m/episode/
+back
+expect visible css:.more-btn
+expect scrolled 1000
+# Opened from a link elsewhere, the app's own Back stays in the app.
+goto /m/episode/msl-s06e060
+tap css:.top-bar__back
+expect url /m/
+expect visible css:.more-btn
+goto /m/about
+expect text 1986
+expect no-errors
+expect no-overflow
+goto /m/nope
+expect status 404

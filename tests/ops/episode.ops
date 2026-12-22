@@ -1,0 +1,21 @@
+# An episode names its segments, people, topics and neighbours once each.
+goto /episodes/msl-s07e122
+expect status 200
+expect title Edamame; Miso; Dashi; Origami; Jonathan Adler Pottery
+expect text In this episode
+expect text Plant of the week
+expect text People and places
+expect text Potter and designer
+expect text More from this season
+tap css:.turn--prev
+expect url /episodes/msl-s07e121
+# Neighbours cross into the season before.
+goto /episodes/mb-s11e01
+expect text Previous, season 10
+# A video that turned out to be a known episode leads to it.
+goto /episodes/mst-msl5115v
+expect url /episodes/msl-s05e065
+goto /episodes/mss-s01e003
+expect text Titled episodes from around this date
+expect text Poncho Day
+expect no-errors

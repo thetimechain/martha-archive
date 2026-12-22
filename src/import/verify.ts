@@ -20,7 +20,6 @@ async function main() {
     process.exit(1);
   }
   await writeReconciliationReport({
-    db,
     pg,
     meta,
     rowsPerTable: last.rowsPerTable,

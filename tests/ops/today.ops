@@ -1,0 +1,16 @@
+# @mobile
+# One day across the years, with real days only.
+goto /today
+expect url /today/
+goto /today/12-24
+expect text Martha Stewart Living
+expect count .ep-row >=3
+expect no-overflow
+tap css:.cal-step>[rel=next]
+expect url /today/12-25
+goto /today/1-5
+expect url /today/01-05
+goto /today/02-29
+expect visible css:.cal-step>[rel=next]
+goto /today/02-30
+expect status 404

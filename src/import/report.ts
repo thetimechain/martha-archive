@@ -2,7 +2,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 type Args = {
-  db: any;
   pg: any;
   meta: any;
   rowsPerTable: Record<string, number>;
@@ -15,6 +14,7 @@ export async function writeReconciliationReport({ pg, meta, rowsPerTable, errors
   const today = new Date().toISOString().slice(0, 10);
   const reportPath = join("reports", `import-${today}.md`);
   const noDatePath = join("reports", "no-date.csv");
+  await mkdir("reports", { recursive: true });
   const lines: string[] = [];
   lines.push(`# Import reconciliation — ${today}`);
   lines.push("");
@@ -79,7 +79,6 @@ export async function writeReconciliationReport({ pg, meta, rowsPerTable, errors
   lines.push(`## Errors (${errors.length})`);
   for (const e of errors.slice(0, 200)) lines.push(`- [${e.table}] ${e.id ?? ""} ${e.message}`);
 
-  await mkdir("reports", { recursive: true });
   await writeFile(reportPath, lines.join("\n"));
   console.log(`[import] wrote ${reportPath}`);
 }

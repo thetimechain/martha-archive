@@ -2,10 +2,10 @@
 //   1. Seasonal proximity (how close is today to this chip's holiday?)
 //   2. Persistent click count (stored in DB — lightweight, incremented server-side)
 //   3. Episode count in MSL (coverage signal = SEO relevance)
-// Client sends ?clicked=<chip_q> to increment a counter.
 
 import { Hono } from "hono";
 import { sql } from "../db/client.js";
+import { sameOriginOnly } from "../middleware/same-origin.js";
 
 export const chipsRoute = new Hono();
 
@@ -90,7 +90,7 @@ chipsRoute.get("/api/chips", async (c) => {
 });
 
 // POST /api/chips/click?q=<chip_q> — increment tap counter
-chipsRoute.post("/api/chips/click", async (c) => {
+chipsRoute.post("/api/chips/click", sameOriginOnly, async (c) => {
   const q = c.req.query("q");
   if (!q || !CATALOG.find(ch => ch.q === q)) return c.json({ ok: false }, 400);
   const key = `chip-click-${q}`;

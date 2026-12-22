@@ -6,9 +6,11 @@ expect visible css:.more-btn
 tap css:.more-btn
 expect count ".ep-row:not(.ep--featured), .ep-card:not(.ep--featured)" 60
 expect text 60 of
-tap css:.tab-bar__item[data-arg="/guests"]
+tap link:Guests
 expect url /m/guests
+expect title Guests
 expect no-errors
+expect no-overflow
 goto /m/guests
 tap css:.ep-row
 expect url q=

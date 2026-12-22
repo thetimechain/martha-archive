@@ -1,40 +1,62 @@
+// Runs axe over every kind of page, at both widths, a few browsers at a time.
 import { AxeBuilder } from "@axe-core/playwright"
 import { BASE, open, run } from "./driver.ts"
 
-const VIEWS: [string, string[]][] = [
-  ["home", ["goto /"]],
-  ["archive", ["goto /episodes"]],
-  ["archive, filtered", ["goto /episodes?show=martha-bakes&q=cake"]],
-  ["episode", ["goto /episodes/msl-s06e060"]],
-  ["episode, placeholder", ["goto /episodes/mss-s01e003"]],
-  ["show", ["goto /shows/martha-stewart-show"]],
-  ["people", ["goto /people"]],
-  ["places", ["goto /places"]],
-  ["atlas", ["goto /places/map"]],
-  ["guests", ["goto /guests"]],
-  ["collections", ["goto /collections"]],
-  ["facts", ["goto /facts"]],
-  ["today", ["goto /today"]],
-  ["gaps", ["goto /gaps"]],
-  ["404", ["goto /no-such-page"]],
-  ["mobile", ["goto /m/", "expect count .more-btn 1"]],
-]
+const WIDTHS = [
+  [1280, 900],
+  [390, 844],
+] as const
 
-const s = await open(BASE)
+const PATHS = [
+  "/",
+  "/episodes",
+  "/episodes?show=martha-bakes&q=cake",
+  "/episodes/msl-s06e060",
+  "/episodes/mss-s01e003",
+  "/shows",
+  "/shows/martha-stewart-show",
+  "/topics",
+  "/topics/christmas-episodes",
+  "/collections",
+  "/people",
+  "/people/marc-morrone",
+  "/places",
+  "/places/turkey-hill",
+  "/places/map",
+  "/calendar",
+  "/calendar/1999",
+  "/today",
+  "/facts",
+  "/gaps",
+  "/about/shorthand",
+  "/design-system",
+  "/no-such-page",
+  "/m/",
+  "/m/guests",
+  "/m/about",
+  "/m/episode/msl-s06e060",
+]
+const queue = WIDTHS.flatMap(([width, height]) => PATHS.map((path) => ({ path, width, height })))
+const views = queue.length
 let failures = 0
-for (const [name, ops] of VIEWS) {
-  for (const op of ops) await run(s, op, () => {})
-  const result = await new AxeBuilder({ page: s.page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()
-  const nodes = result.violations.reduce((n, v) => n + v.nodes.length, 0)
-  failures += nodes
-  if (nodes) {
-    console.log(`✗ ${name}`)
-    for (const v of result.violations) console.log(`    ${v.id} (${v.nodes.length}): ${v.help}, e.g. ${v.nodes[0]?.target.join(" ")}`)
-  } else console.log(`✓ ${name}`)
+
+async function work() {
+  for (let view = queue.shift(); view; view = queue.shift()) {
+    const { path, width, height } = view
+    const s = await open(BASE, { width, height })
+    try {
+      await run(s, `goto ${path}`, () => {})
+      if (path.startsWith("/m/")) await s.page.waitForSelector("#view h1", { state: "attached" })
+      const { violations } = await new AxeBuilder({ page: s.page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()
+      failures += violations.length
+      console.log(`${violations.length ? "✗" : "✓"} ${path} at ${width}`)
+      for (const v of violations) console.log(`    ${v.id} (${v.nodes.length}): ${v.help}, e.g. ${v.nodes[0]?.target.join(" ")}`)
+    } finally {
+      await s.browser.close()
+    }
+  }
 }
-await s.browser.close()
-if (failures) {
-  console.error(`\n✗ ${failures} accessibility violations`)
-  process.exit(1)
-}
-console.log(`\n✓ no axe violations on ${VIEWS.length} views against ${BASE}`)
+
+await Promise.all(Array.from({ length: 4 }, work))
+console.log(failures ? `\n✗ ${failures} rules broken against ${BASE}` : `\n✓ no axe violations in ${views} views against ${BASE}`)
+process.exit(failures ? 1 : 0)

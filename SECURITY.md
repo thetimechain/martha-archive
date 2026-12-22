@@ -14,10 +14,17 @@ single token-gated admin page.
   input (anyone can PR a change to `data/`), so any sink that bypasses
   escaping (`dangerouslySetInnerHTML`-style raw HTML, unvalidated URLs) is a
   bug.
-- **Admin auth.** `/admin` requires `ADMIN_TOKEN` (timing-safe comparison,
-  httpOnly cookie, 404 on failure). Known accepted trade-off: the token can be
-  passed once as a query parameter to set the cookie, which may land in access
-  logs — rotate the token if you suspect exposure.
+- **Admin auth.** `/admin` shows import history and row counts, and changes
+  nothing. Sign-in is a form at `/admin/login` that takes `ADMIN_TOKEN`; the
+  token is never read from an address. The session cookie holds only an expiry
+  time (12 hours) signed with `SESSION_SECRET`, and is `HttpOnly`,
+  `SameSite=Strict`, `Path=/admin` and, in production, `Secure`. Changing either
+  secret ends every session. In production, sign-in is refused while
+  `SESSION_SECRET` is unset. Each address gets five tries, then one every three
+  minutes. Before this, the token was accepted as `/admin?key=` and could reach
+  access logs, so any token used that way should be replaced.
+- **Requests from other sites.** The two routes that accept a POST
+  (`/admin/login`, `/api/chips/click`) refuse one sent by another origin.
 - **Secrets.** No credentials belong in the repo. `.env` is gitignored;
   `.env.example` contains placeholders only. Production secrets live in fly.io
   secrets and Neon.
@@ -25,8 +32,8 @@ single token-gated admin page.
 
 ## Out of scope
 
-- Denial-of-service and volumetric findings (there is per-IP rate limiting on
-  the API, but this is a hobby deployment).
+- Denial-of-service and volumetric findings (pages and the API are rate-limited
+  per address, but this is a hobby deployment).
 - Issues in marthastewart.tv or other third-party services this project links
   to or fetches public metadata from.
 

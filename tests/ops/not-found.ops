@@ -1,4 +1,10 @@
-goto /no-such-page
-expect status 404
+# A missing page answers 404 and offers a search and every section.
 goto /episodes/not-an-episode
 expect status 404
+goto /no-such-page
+expect status 404
+expect count main 1
+expect count .not-here>li 6
+type css:#missing "lemon bars"
+press Enter
+expect url /episodes?q=lemon+bars
