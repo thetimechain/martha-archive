@@ -22,6 +22,10 @@ describe("bad paths", () => {
     for (const p of ["episodes", "shows", "people", "places", "topics", "collections"]) expect((await get(`/${p}/%00`)).status).toBe(404);
     for (const p of ["/today/02-30", "/calendar/2006abc", "/calendar/99999999999"]) expect((await get(p)).status).toBe(404);
   });
+  it("reach the phone app only where it has a page", async () => {
+    for (const p of ["/m/", "/m/guests", "/m/episode/msl-s06e060", "/m/show/martha-bakes/s3"]) expect((await get(p)).status).toBe(200);
+    for (const p of ["/m/nope", "/m/episode/%00", "/m/show/martha-bakes/x"]) expect((await get(p)).status).toBe(404);
+  });
   it("lose a trailing slash without leaving the host", async () => {
     const location = async (p: string) => (await get(p)).headers.get("location");
     expect(await location("/calendar/")).toBe("/calendar");

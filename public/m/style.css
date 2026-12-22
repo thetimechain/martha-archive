@@ -3,49 +3,14 @@
    AHome.css + tokens.css, ported to our SPA conventions              */
 
 /* ─── Self-hosted fonts ────────────────────────────────────────────────── */
-@font-face {
-  font-family: 'Bodoni Moda';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('/static/fonts/BodoniModa-Regular.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Bodoni Moda';
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url('/static/fonts/BodoniModa-ItalicRegular.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('/static/fonts/EBGaramond-Regular.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 500 600;
-  font-display: swap;
-  src: url('/static/fonts/EBGaramond-Medium.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: italic;
-  font-weight: 400 600;
-  font-display: swap;
-  src: url('/static/fonts/EBGaramond-Regular.woff2') format('woff2');
-}
-/* Cormorant SC for eyebrow labels (kept from desktop system) */
-@font-face {
-  font-family: 'Cormorant SC';
-  font-style: normal;
-  font-weight: 500 600;
-  font-display: swap;
-  src: url('/static/fonts/CormorantSC-Medium.woff2') format('woff2');
-}
+@font-face { font-family: 'Bodoni Moda'; font-style: normal; font-weight: 400 900; font-display: swap; src: url('/static/fonts/BodoniModa-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'Bodoni Moda'; font-style: italic; font-weight: 400; font-display: swap; src: url('/static/fonts/BodoniModa-ItalicRegular.woff2') format('woff2'); }
+@font-face { font-family: 'EB Garamond'; font-style: normal; font-weight: 400 800; font-display: swap; src: url('/static/fonts/EBGaramond-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'EB Garamond'; font-style: italic; font-weight: 400 800; font-display: swap; src: url('/static/fonts/EBGaramond-Italic.woff2') format('woff2'); }
+@font-face { font-family: 'Cormorant SC'; font-style: normal; font-weight: 500 600; font-display: swap; src: url('/static/fonts/CormorantSC-Medium.woff2') format('woff2'); }
+/* Times New Roman at each font's own width and line height, so text keeps its place when the font arrives. */
+@font-face { font-family: 'Bodoni Moda Fallback'; src: local('Times New Roman'), local('Liberation Serif'); size-adjust: 114.22%; ascent-override: 98.5%; descent-override: 35.02%; line-gap-override: 0%; }
+@font-face { font-family: 'EB Garamond Fallback'; src: local('Times New Roman'), local('Liberation Serif'); size-adjust: 94.77%; ascent-override: 106.26%; descent-override: 31.44%; line-gap-override: 0%; }
 
 /* ─── Design tokens ─────────────────────────────────────────────────────
    Three rules from the spec:
@@ -78,8 +43,8 @@
   --bedford-gray:      #9CA39C;
 
   /* Type — canonical from spec */
-  --font-display: 'Bodoni Moda', 'Didot', 'Bauer Bodoni', serif;
-  --font-serif:   'EB Garamond', 'Adobe Caslon Pro', Georgia, serif;
+  --font-display: 'Bodoni Moda', 'Bodoni Moda Fallback', 'Didot', 'Bauer Bodoni', serif;
+  --font-serif:   'EB Garamond', 'EB Garamond Fallback', 'Adobe Caslon Pro', Georgia, serif;
   --font-ui:      system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
 
   /* Radii — from tokens.css */
@@ -156,9 +121,6 @@ mark {
 
 .view {
   flex: 1;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-y: contain;
   padding-top: calc(var(--top-bar-h) + var(--safe-top));
   padding-bottom: calc(var(--bottom-bar-h) + var(--safe-bottom) + 8px);
   padding-left: var(--safe-left);
@@ -551,6 +513,7 @@ mark {
 /* Used when the episode has a real photograph. Apple TV+ style.              */
 .ep-card {
   display: block;
+  display: block;
   cursor: pointer;
   background: var(--page-cream);
   border-bottom: 1px solid var(--rule-soft);
@@ -559,6 +522,7 @@ mark {
   transition: opacity var(--dur-quick) var(--ease);
 }
 .ep-card:active { opacity: 0.88; }
+.view h1:focus { outline: none; }
 .ep-card:focus { outline: none; }
 .ep-card:focus-visible { box-shadow: inset 0 0 0 2px var(--garden-hosta); }
 
@@ -900,22 +864,22 @@ mark {
 }
 .confidence-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .conf-confirmed { background: var(--garden-hosta); }
+.conf-single    { border: 1.5px solid var(--garden-hosta); }
 .conf-partial   { background: var(--garden-tomato); }
 .conf-inferred  { background: var(--bedford-gray); }
 
 .prevnext {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  background: var(--rule-soft);
-  margin: 0 -16px;
+  gap: 16px;
   padding: 0 16px;
+  border-top: 1px solid var(--rule-soft);
 }
 .prevnext__item {
-  background: var(--page-cream);
   padding: 14px 0;
   display: flex; flex-direction: column; gap: 4px;
 }
+.prevnext__item a { display: block; min-height: 44px; }
 .prevnext__item--next { text-align: right; }
 .prevnext__dir {
   font-family: var(--font-ui);
@@ -933,6 +897,9 @@ mark {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.detail-guest { display: inline-block; padding: 4px 0; color: var(--garden-hosta-text); }
+.detail-show { display: inline-block; padding: 6px 0; }
 
 /* ─── Show overview ─────────────────────────────────────────────────────── */
 .show-hero { padding: 20px 16px 16px; border-bottom: 1px solid var(--rule-soft); }
@@ -1010,6 +977,7 @@ mark {
 /* ─── Desktop wrapper ────────────────────────────────────────────────────── */
 @media (min-width: 600px) {
   #app {
+    width: 100%;
     max-width: 430px;
     margin: 0 auto;
     box-shadow: 0 0 0 1px var(--rule-soft), 0 8px 40px rgba(0,0,0,0.08);
@@ -1033,7 +1001,7 @@ mark {
   /* outer ring to set the featured card apart from the rest */
   content: '';
   position: absolute;
-  inset: -6px -4px;
+  inset: -6px 0;
   border: 1px solid rgba(60, 50, 30, 0.35);
   pointer-events: none;
   border-radius: 2px;

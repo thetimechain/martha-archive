@@ -1,6 +1,6 @@
 /* Martha Episodes — Mobile SPA
  * Vanilla JS, no framework. Loads all episodes once, searches client-side.
- * Routes via history.pushState. Spec: handoff-mobile.md
+ * Routes via history.pushState. The shell is src/routes/mobile.tsx.
  */
 (function () {
   'use strict';
@@ -21,8 +21,7 @@
     'from-marthas-kitchen':        { short:'Kitchen',       bg:'#F0D8D2', fg:'#6E2820' },
     'holiday-special':             { short:'Specials',      bg:'#DDE3EC', fg:'#3A4960' },
   };
-  // Convenience lookup for the old code paths that use SHOW_SHORT
-  const SHOW_SHORT = Object.fromEntries(Object.entries(SHOWS).map(([k,v]) => [k, v.short]));
+  const DEFAULT_SHOW = 'martha-stewart-living';
 
   // Full show names derived from SHOWS table
   const SHOW_NAMES = {
@@ -39,6 +38,9 @@
     'apprentice-martha-stewart':      'The Apprentice: Martha Stewart',
     'holiday-special':                'Holiday Specials',
   };
+
+  /* ─── Grades — the site's own labels (src/lib/honesty.ts) ─────────────── */
+  const GRADES = { confirmed: 'Confirmed', single: 'One listing', partial: 'Partial', inferred: 'Date inferred' };
 
   /* ─── Popular chips — fetched from /api/chips (server-ranked)
      Ranking: seasonal proximity + click count + MSL episode coverage.
@@ -79,23 +81,18 @@
   let episodes = null;      // full compact array, loaded once
   let showSeasons = {};     // show_slug → Set of season numbers
   let query = '';
-  let filterShow = 'martha-stewart-living'; // default to the OG
+  let filterShow = DEFAULT_SHOW;
   let filterYear = '';
   let filterSeason = '';
   let chipsExpanded = false;
-  // Rendering every match (up to 2,842 rows with images) blocked the main
-  // thread for seconds; show a page at a time.
+  // Rendering every match at once blocked the main thread for seconds.
   const PAGE = 30;
   let listLimit = PAGE;
   let listKey = '';
-  let currentRoute = { path: '/', params: {} };
-  let searchInput = null;
 
   /* ─── Data loading ──────────────────────────────────────────────────────── */
   async function loadEpisodes() {
-    const r = await fetch('/api/episodes/compact', {
-      headers: { 'Accept-Encoding': 'gzip', 'Accept': 'application/json' },
-    });
+    const r = await fetch('/api/episodes/compact');
     if (!r.ok) throw new Error('Failed to load episodes: ' + r.status);
     episodes = await r.json();
     // Build show→seasons index
@@ -116,7 +113,7 @@
     if ((ep.recipes|| []).some(r => r.toLowerCase().includes(n)))            s += 3;
     if ((ep.topics || []).some(t => (t||'').toLowerCase().includes(n)))      s += 2;
     if ((ep.themes || []).some(t => (t||'').toLowerCase().includes(n)))      s += 2;
-    const short = (SHOW_SHORT[ep.show_slug] || '').toLowerCase();
+    const short = (SHOWS[ep.show_slug]?.short || '').toLowerCase();
     if (short.includes(n))                                                   s += 2;
     const name = (ep.show_name || SHOW_NAMES[ep.show_slug] || '').toLowerCase();
     if (name.includes(n))                                                    s += 2;
@@ -142,10 +139,10 @@
 
   /* ─── Highlight helper ──────────────────────────────────────────────────── */
   function hl(text, q) {
-    if (!q || !text) return esc(text || '');
-    const safe = esc(text);
-    const n = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return safe.replace(new RegExp(`(${n})`, 'gi'), '<mark>$1</mark>');
+    const n = (q || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!n) return esc(text || '');
+    return String(text || '').split(new RegExp(`(${n})`, 'gi'))
+      .map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
   }
 
   function esc(s) {
@@ -156,7 +153,19 @@
       .replace(/"/g, '&quot;');
   }
 
+  /* ─── Addresses — every link is a real href, so it opens in a new tab too ── */
+  const episodeHref = ep => '/m/episode/' + encodeURIComponent(ep.id);
+  const showHref = (slug, season) => '/m/show/' + encodeURIComponent(slug) + (season == null ? '' : '/s' + season);
+  const searchHref = q => '/m/?q=' + encodeURIComponent(q) + '&show=all';
+
   /* ─── Formatting helpers ────────────────────────────────────────────────── */
+  function yearSpan(list) {
+    const years = list.map(e => e.air_year).filter(Boolean);
+    if (!years.length) return '';
+    const from = Math.min(...years), to = Math.max(...years);
+    return from === to ? String(from) : `${from}–${to}`;
+  }
+
   function fmtDate(ep) {
     if (!ep.air_date) return ep.air_year ? String(ep.air_year) : '—';
     const d = new Date(ep.air_date + 'T00:00:00Z');
@@ -178,14 +187,6 @@
     return `<span class="ep-badge" style="background:#E0D9C8;color:#5C544A;">${esc((slug||'').slice(0,8).toUpperCase())}</span>`;
   }
 
-  function badgeClass(slug) {
-    return 'ep-badge'; // class only; inline style handles colors
-  }
-
-  function shortName(slug) {
-    return (SHOWS[slug] || SHOW_SHORT[slug]) ? (SHOWS[slug]?.short || SHOW_SHORT[slug]) : (SHOW_NAMES?.[slug] || slug).toUpperCase().slice(0, 8);
-  }
-
   /* ─── Tonight/This month helper ─────────────────────────────────────────── */
   function getThisMonthEpisodes() {
     const now = new Date();
@@ -203,15 +204,22 @@
       .slice(0, 10);
   }
 
-  /* ─── Featured "On this day" pick (randomized per render) ──────────────────
+  /* ─── Featured "On this day" pick (one at random) ──────────────────
    * Filters episodes that aired on today's calendar date in any year and
    * picks one at random — preferring those with a real photograph.
    * Falls back to ±3 days ("This week in YYYY") if no exact-day match
    * exists. Respects the current show filter so the headline tile stays
    * coherent with the user's filter intent.
    */
+  let featured = { key: null, pick: null };
   function getFeaturedEpisode() {
-    if (!episodes || episodes.length === 0) return null;
+    // One pick per day and show, so going back finds the same page.
+    const key = new Date().toDateString() + filterShow;
+    if (featured.key !== key) featured = { key, pick: pickFeatured() };
+    return featured.pick;
+  }
+
+  function pickFeatured() {
     const now = new Date();
     const m = now.getMonth() + 1;
     const d = now.getDate();
@@ -265,21 +273,15 @@
     const eyebrow = picked.bucket === 'on-this-day'
       ? 'On this day · ' + (ep.air_year || '—')
       : 'This week in ' + (ep.air_year || '—');
-    // Reuse epHTML for the inner card, then surgically inject the badge.
-    const inner = epHTML(ep, '');
-    // Use DOMParser to robustly add the featured class, data attribute, and
-    // badge — avoids relying on attribute order in the serialized HTML string.
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(inner, 'text/html');
-    const article = doc.querySelector('article');
-    if (!article) return inner; // graceful degradation
-    article.classList.add('ep--featured');
-    article.dataset.bucket = picked.bucket;
-    const badge = doc.createElement('span');
+    const t = document.createElement('template');
+    t.innerHTML = epHTML(ep, '').trim();
+    const card = t.content.firstElementChild;
+    card.classList.add('ep--featured');
+    const badge = document.createElement('span');
     badge.className = 'featured-badge';
-    badge.textContent = eyebrow; // textContent escapes automatically
-    article.insertBefore(badge, article.firstChild);
-    return article.outerHTML;
+    badge.textContent = eyebrow;
+    card.prepend(badge);
+    return card.outerHTML;
   }
 
   function getRecentEpisodes() {
@@ -295,22 +297,6 @@
     const tags = (ep.tags || []).filter(t => !yearRe.test(t));
     return tags.slice(0, max || 3);
   }
-
-  /* ─── Per-show placeholder colors for photo-less episodes ──────────────── */
-  const SHOW_PLACEHOLDER = {
-    'martha-stewart-living':       '#F3EBC9',
-    'martha-bakes':                '#E4ECDB',
-    'cooking-school':              '#DDE5EE',
-    'martha-stewart-show':         '#E8DFE8',
-    'martha-and-snoops':           '#F0DED2',
-    'martha-knows-best':           '#E8EBD8',
-    'martha-gets-down-and-dirty':  '#DDE6DE',
-    'martha-cooks':                '#F3E6D3',
-    'martha-holidays':             '#E8D8D2',
-    'apprentice-martha-stewart':   '#D6DDE3',
-    'from-marthas-kitchen':        '#F0D8D2',
-    'holiday-special':             '#DDE3EC',
-  };
 
   /* ─── Episode CARD — full-width hero image ───────────────────────────────
      Used when the episode has a photograph. Shows image full-width 16:9
@@ -334,18 +320,18 @@
         : '';
 
     // Image or show-colored placeholder
-    const placeholderColor = SHOW_PLACEHOLDER[ep.show_slug] || '#E0D9C8';
+    const placeholderColor = SHOWS[ep.show_slug]?.bg || '#E0D9C8';
     const imgHTML = ep.photo_url
       ? `<img class="ep-card__img"
             src="${esc(ep.photo_url)}"
-            alt="${esc(ep.title)}"
+            alt=""
             loading="lazy"
             decoding="async"
             width="640" height="360"
             data-fade>`
       : '';
 
-    return `<article class="ep-card" data-id="${esc(ep.id)}" role="button" tabindex="0">
+    return `<a class="ep-card" href="${esc(episodeHref(ep))}">
       <div class="ep-card__img-wrap" style="background:${esc(placeholderColor)};">
         ${imgHTML}
         ${numHTML}
@@ -359,7 +345,7 @@
         ${ep.description ? `<p class="ep-card__desc">${hl(ep.description, q)}</p>` : ''}
         ${pills ? `<div class="ep-card__pills">${pills}</div>` : ''}
       </div>
-    </article>`;
+    </a>`;
   }
 
   /* ─── Episode ROW — compact list (photo-less fallback) ──────────────────── */
@@ -386,7 +372,7 @@
       ...tags.map(t => `<span class="pill-tag">${esc(t)}</span>`),
     ].join('');
 
-    return `<article class="ep-row" data-id="${esc(ep.id)}" role="button" tabindex="0">
+    return `<a class="ep-row" href="${esc(episodeHref(ep))}">
       ${numCol}
       <div class="ep-body">
         <div class="ep-meta">
@@ -397,7 +383,7 @@
         ${ep.description ? `<p class="ep-desc">${hl(ep.description, q)}</p>` : ''}
         ${pills ? `<div class="ep-pills">${pills}</div>` : ''}
       </div>
-    </article>`;
+    </a>`;
   }
 
   /* Choose card vs row based on whether the episode has a photo */
@@ -406,19 +392,14 @@
   }
 
   /* ─── Count line ─────────────────────────────────────────────────────────── */
-  function countLine(result) {
-    const total = episodes.length;
-    const isDefaultState = !query && !filterYear && !filterSeason && filterShow === 'martha-stewart-living';
-    if (result.scored && query) {
-      return `${result.items.length.toLocaleString()} result${result.items.length !== 1 ? 's' : ''} for "${esc(query)}"`;
-    }
-    if (isDefaultState) {
-      return `${result.items.length.toLocaleString()} episodes · Martha Stewart Living · 1993–2004`;
-    }
-    if (filterShow || filterYear || filterSeason) {
-      return `${result.items.length.toLocaleString()} episode${result.items.length !== 1 ? 's' : ''}`;
-    }
-    return `${total.toLocaleString()} episodes · ${Object.keys(showSeasons).length} programs · 1993–now`;
+  const isDefaultState = () => !query && !filterYear && !filterSeason && filterShow === DEFAULT_SHOW;
+
+  function countLine({ items, scored }) {
+    const n = items.length.toLocaleString('en-US');
+    if (scored) return `${n} result${items.length !== 1 ? 's' : ''} for "${esc(query)}"`;
+    if (isDefaultState()) return `${n} episodes · ${SHOW_NAMES[DEFAULT_SHOW]} · ${yearSpan(items)}`;
+    if (filterShow || filterYear || filterSeason) return `${n} episode${items.length !== 1 ? 's' : ''}`;
+    return `${n} episodes · ${Object.keys(showSeasons).length} programs · ${yearSpan(items)}`;
   }
 
   /* ─── Build season options for the current show ─────────────────────────── */
@@ -458,7 +439,6 @@
     const hasMore   = ALL_CHIPS.length > CHIPS_DEFAULT && !chipsExpanded;
     const hasQuery  = !!query.trim();
     const hasFilter = !!(filterShow || filterYear || filterSeason);
-    const showExpand = false; // kept for compatibility — expand handled separately
 
     // Pick a featured "on this day" tile to seed the feed. Skip when the user
     // is actively searching or has narrowed by year/season — those signal
@@ -505,7 +485,12 @@
       `;
     }
 
+    const focused = document.activeElement;
+    const focusId = focused?.closest('#view') ? focused.id : '';
+    const caret = focusId === 'q' ? focused.selectionStart : null;
+
     document.getElementById('view').innerHTML = `
+      <h1 class="visually-hidden">Martha Episodes</h1>
       <div class="search-wrap">
         <div class="search-input">
           <svg class="search-icon" width="18" height="18" viewBox="0 0 17 17" fill="none" aria-hidden="true">
@@ -519,7 +504,7 @@
         </div>
         <div class="count-row">
           <span class="count-line" id="count-line">${countLine(result)}</span>
-          ${(hasFilter || query) ? `<button class="clear-filters visible" id="clear-filters" style="padding:0;background:none;border:none;">× clear</button>` : ''}
+          ${!isDefaultState() ? `<button class="clear-filters visible" id="clear-filters" style="padding:0;background:none;border:none;">× clear</button>` : ''}
         </div>
       </div>
 
@@ -564,23 +549,20 @@
     `;
 
     // Wire search input
-    searchInput = document.getElementById('q');
+    const searchInput = document.getElementById('q');
     let debounce = 0;
     searchInput.addEventListener('input', e => {
       clearTimeout(debounce);
       debounce = setTimeout(() => {
         query = e.target.value;
         renderHome();
-        // Re-focus to keep keyboard up
-        document.getElementById('q')?.focus();
       }, 120);
     });
-    // Autofocus only on fresh load (not after search re-render)
-    if (!query && !hasFilter) {
-      searchInput.focus();
-    } else {
-      // Move cursor to end
-      searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+    // Rendering replaced the control in use; give it its focus and caret back.
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      el?.focus({ preventScroll: true });
+      if (caret !== null) searchInput.setSelectionRange(caret, caret);
     }
 
     // Clear search
@@ -593,7 +575,7 @@
     // Clear all filters (button now lives inside search-wrap)
     document.getElementById('clear-filters')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      query = ''; filterShow = 'martha-stewart-living'; filterYear = ''; filterSeason = '';
+      query = ''; filterShow = DEFAULT_SHOW; filterYear = ''; filterSeason = '';
       renderHome();
       document.getElementById('q')?.focus();
     });
@@ -642,20 +624,6 @@
       });
     });
 
-    // Episode row taps
-    document.querySelectorAll('.ep-row').forEach(row => {
-      row.addEventListener('click', () => navigate('/episode/' + row.dataset.id));
-      row.addEventListener('keydown', e => {
-        if (e.key === 'Enter' || e.key === ' ') navigate('/episode/' + row.dataset.id);
-      });
-    });
-    // Episode card taps (same behavior)
-    document.querySelectorAll('.ep-card').forEach(card => {
-      card.addEventListener('click', () => navigate('/episode/' + card.dataset.id));
-      card.addEventListener('keydown', e => {
-        if (e.key === 'Enter' || e.key === ' ') navigate('/episode/' + card.dataset.id);
-      });
-    });
     // Fade-in images that are already cached (complete before load fires)
     document.querySelectorAll('.ep-card__img').forEach(img => {
       if (img.complete && img.naturalWidth > 0) img.classList.add('loaded');
@@ -664,14 +632,28 @@
     // Update URL with state
     const sp = new URLSearchParams();
     if (query)       sp.set('q', query);
-    sp.set('show', filterShow || 'all');
+    if (filterShow !== DEFAULT_SHOW) sp.set('show', filterShow || 'all');
     if (filterYear)  sp.set('year', filterYear);
     if (filterSeason)sp.set('season', filterSeason);
     const qs = sp.toString();
     const url = '/m/' + (qs ? '?' + qs : '');
     if (window.location.pathname + window.location.search !== url) {
-      history.replaceState({}, '', url);
+      history.replaceState(history.state, '', url);
     }
+    setTitle(query.trim() && `"${query.trim()}"`);
+  }
+
+  function setTitle(name) {
+    document.title = name ? `${name} · Martha Episodes` : 'Martha Episodes';
+  }
+
+  function renderNotFound(message) {
+    setTitle(message);
+    document.getElementById('view').innerHTML = `
+      <div class="state-empty">
+        <h1 class="state-empty__title">${message}</h1>
+        <p class="state-empty__sub"><a href="/m/">Back to search</a></p>
+      </div>`;
   }
 
   /* ───────────────────────────────────────────────────────────────────────────
@@ -679,14 +661,8 @@
    * ─────────────────────────────────────────────────────────────────────────── */
   function renderEpisodeDetail(id) {
     const ep = episodes.find(e => e.id === id);
-    if (!ep) {
-      document.getElementById('view').innerHTML = `
-        <div class="state-empty">
-          <p class="state-empty__title">Episode not found</p>
-          <p class="state-empty__sub"><button data-action="navigate" data-arg="/">Back to search</button></p>
-        </div>`;
-      return;
-    }
+    if (!ep) return renderNotFound('Episode not found');
+    setTitle(ep.title);
 
     // Prev / Next within the same show+season
     let prev = null, next = null;
@@ -700,7 +676,7 @@
     }
 
     const hero = ep.photo_url
-      ? `<img class="detail-hero" src="${esc(ep.photo_url)}" alt="${esc(ep.title)}" loading="eager" decoding="async">`
+      ? `<img class="detail-hero" src="${esc(ep.photo_url)}" alt="" loading="eager" decoding="async">`
       : `<div class="detail-hero-placeholder">PHOTOGRAPH WANTED</div>`;
 
     const streamingPills = (ep.streaming || []).length > 0
@@ -721,8 +697,7 @@
       ? `<div class="detail-section">
           <div class="detail-section-hd">GUESTS</div>
           <ul class="detail-list">${(ep.guests || []).map(g => `<li>
-            <button class="tap-target" style="font:inherit;color:var(--garden-hosta);background:none;border:none;padding:0;cursor:pointer;font-family:var(--font-serif);"
-              data-action="query" data-arg="${esc(g)}">★ ${esc(g)}</button>
+            <a class="detail-guest" href="${esc(searchHref(g))}">★ ${esc(g)}</a>
           </li>`).join('')}</ul>
         </div>` : '';
 
@@ -730,7 +705,7 @@
       ? `<div class="detail-section">
           <div class="detail-section-hd">TOPICS</div>
           <div class="ep-pills" style="padding:2px 0;">
-            ${(ep.topics || []).map(t => `<button class="chip" data-action="query" data-arg="${esc(t)}">${esc(t)}</button>`).join('')}
+            ${(ep.topics || []).map(t => `<a class="chip" href="${esc(searchHref(t))}">${esc(t)}</a>`).join('')}
           </div>
         </div>` : '';
 
@@ -738,7 +713,7 @@
       ? `<div class="detail-section">
           <div class="detail-section-hd">TAGS</div>
           <div class="ep-pills" style="padding:2px 0;">
-            ${goodTags(ep, 20).map(t => `<button class="chip" data-action="query" data-arg="${esc(t)}">${esc(t)}</button>`).join('')}
+            ${goodTags(ep, 20).map(t => `<a class="chip" href="${esc(searchHref(t))}">${esc(t)}</a>`).join('')}
           </div>
         </div>` : '';
 
@@ -750,29 +725,24 @@
           Watch on marthastewart.tv
         </a>` : '';
 
-    const confColor = { confirmed: 'conf-confirmed', partial: 'conf-partial', inferred: 'conf-inferred' };
-    const confidence = ep.confidence || 'inferred';
+    const grade = GRADES[ep.grade] ? ep.grade : 'partial';
 
+    const neighbour = (e, label) => e
+      ? `<a href="${esc(episodeHref(e))}">
+          <div class="prevnext__dir">${label}</div>
+          <div class="prevnext__title">${esc(e.title)}</div>
+        </a>`
+      : '<div class="prevnext__dir">—</div>';
     const prevNextHTML = `<div class="prevnext">
-      <div class="prevnext__item">
-        ${prev ? `<button data-action="navigate" data-arg="/episode/${esc(prev.id)}" style="background:none;border:none;text-align:left;cursor:pointer;padding:0;">
-          <div class="prevnext__dir">← Previous</div>
-          <div class="prevnext__title">${esc(prev.title)}</div>
-        </button>` : `<div class="prevnext__dir" style="color:var(--ink-whisper)">—</div>`}
-      </div>
-      <div class="prevnext__item prevnext__item--next">
-        ${next ? `<button data-action="navigate" data-arg="/episode/${esc(next.id)}" style="background:none;border:none;text-align:right;cursor:pointer;padding:0;width:100%;">
-          <div class="prevnext__dir">Next →</div>
-          <div class="prevnext__title">${esc(next.title)}</div>
-        </button>` : `<div class="prevnext__dir" style="color:var(--ink-whisper)">—</div>`}
-      </div>
+      <div class="prevnext__item">${neighbour(prev, '← Previous')}</div>
+      <div class="prevnext__item prevnext__item--next">${neighbour(next, 'Next →')}</div>
     </div>`;
 
     document.getElementById('view').innerHTML = `
       ${hero}
       <div class="detail-body">
         <div class="detail-eyebrow">
-          <span class="${badgeClass(ep.show_slug)}" data-show="${esc(ep.show_slug)}">${shortName(ep.show_slug)}</span>
+          <a class="detail-show" href="${esc(showHref(ep.show_slug))}">${badgeHTML(ep.show_slug)}</a>
           ${ep.season != null && ep.episode_number != null
             ? `<span style="font-size:12px;color:var(--ink-soft)">S${ep.season}·E${ep.episode_number}</span>`
             : ''}
@@ -787,8 +757,8 @@
         ${topicsSection}
         ${tagsSection}
         <div class="detail-confidence">
-          <span class="confidence-dot ${confColor[confidence] || 'conf-inferred'}"></span>
-          ${confidence}${ep.provenance === 'marthastewart-tv' ? ' · sourced from marthastewart.tv' : ''}
+          <span class="confidence-dot conf-${grade}"></span>
+          ${GRADES[grade]}${ep.provenance === 'marthastewart-tv' ? ' · sourced from marthastewart.tv' : ''}
         </div>
       </div>
       ${prevNextHTML}
@@ -802,11 +772,13 @@
     const name = SHOW_NAMES[slug] || slug;
     const seasons = showSeasons[slug] ? [...showSeasons[slug]].sort((a, b) => a - b) : [];
     const allShowEps = episodes.filter(e => e.show_slug === slug);
+    if (!allShowEps.length || (seasonNum != null && !seasons.includes(seasonNum))) return renderNotFound('Program or season not found');
+    setTitle(seasonNum == null ? name : `${name}, Season ${seasonNum}`);
 
     if (seasonNum != null) {
       // Render one season's episodes
       const sEps = allShowEps
-        .filter(e => e.season === Number(seasonNum))
+        .filter(e => e.season === seasonNum)
         .sort((a, b) => (a.episode_number || 0) - (b.episode_number || 0));
       document.getElementById('view').innerHTML = `
         <div class="show-hero">
@@ -827,27 +799,18 @@
         </div>
         ${seasons.map(s => {
           const cnt = allShowEps.filter(e => e.season === s).length;
-          return `<div class="season-row" data-slug="${esc(slug)}" data-season="${s}" role="button" tabindex="0">
+          return `<a class="season-row" href="${esc(showHref(slug, s))}">
             <div class="season-num">${s}</div>
             <div class="season-info">
               <div class="season-title">Season ${s}</div>
               <div class="season-count">${cnt} episode${cnt !== 1 ? 's' : ''}</div>
             </div>
             <span class="season-chevron" aria-hidden="true">›</span>
-          </div>`;
+          </a>`;
         }).join('')}
       `;
-      document.querySelectorAll('.season-row').forEach(row => {
-        const handler = () => navigate('/show/' + row.dataset.slug + '/s' + row.dataset.season);
-        row.addEventListener('click', handler);
-        row.addEventListener('keydown', e => { if (e.key === 'Enter') handler(); });
-      });
     }
 
-    // Wire episode rows and cards in season/show view
-    document.querySelectorAll('.ep-row, .ep-card').forEach(el => {
-      el.addEventListener('click', () => navigate('/episode/' + el.dataset.id));
-    });
     document.querySelectorAll('.ep-card__img').forEach(img => {
       if (img.complete && img.naturalWidth > 0) img.classList.add('loaded');
     });
@@ -856,10 +819,11 @@
   /* ───────────────────────────────────────────────────────────────────────────
    * RANDOM VIEW
    * ─────────────────────────────────────────────────────────────────────────── */
-  function navigateRandom() {
-    const pool = episodes.filter(e => e.confidence === 'confirmed' || e.confidence === 'partial');
+  function renderRandom() {
+    const pool = episodes.filter(e => !e.untitled);
     const pick = pool[Math.floor(Math.random() * pool.length)];
-    if (pick) navigate('/episode/' + pick.id);
+    // Replaces /m/random, so Back leaves the episode instead of drawing another.
+    go(episodeHref(pick), { replace: true });
   }
 
   /* ───────────────────────────────────────────────────────────────────────────
@@ -893,7 +857,7 @@
       const style = show ? `background:${show.bg};color:${show.fg};` : 'background:#E0D9C8;color:#5C544A;';
       return `<span class="ep-badge" style="${style}font-size:9px;padding:1px 5px;">${esc(show?.short || s.slice(0,7).toUpperCase())}</span>`;
     }).join('');
-    return `<div class="ep-row" style="cursor:pointer;" data-action="query" data-arg="${esc(g.name)}" role="button" tabindex="0">
+    return `<a class="ep-row" href="${esc(searchHref(g.name))}">
       <div class="ep-num">
         <span class="ep-num__episode" style="font-size:1.4rem;">${g.count}</span>
       </div>
@@ -901,10 +865,11 @@
         <div class="ep-title" style="font-size:15px;">${hl(g.name, guestFilter)}</div>
         <div class="ep-pills" style="margin-top:4px;">${badges}</div>
       </div>
-    </div>`;
+    </a>`;
   }
 
   function renderGuests() {
+    setTitle('Guests');
     if (!guestIndex) guestIndex = buildGuestIndex();
 
     const q = guestFilter.trim().toLowerCase();
@@ -933,17 +898,17 @@
 
     document.getElementById('view').innerHTML = `
       <div style="padding:16px 16px 0;">
-        <p style="font-family:var(--font-display);font-size:var(--size-display);line-height:1.1;margin-bottom:8px;">Who was there.</p>
+        <h1 style="font-family:var(--font-display);font-size:28px;font-weight:400;line-height:1.1;margin-bottom:8px;">Who was there.</h1>
         <p style="font-size:12px;color:var(--ink-whisper);margin-bottom:12px;">${filtered.length} of ${guestIndex.length} guests · tap any name to search their episodes</p>
 
         <div class="search-input" style="margin-bottom:0;">
-          <svg width="16" height="16" viewBox="0 0 17 17" fill="none" aria-hidden="true">
+          <svg class="search-icon" width="18" height="18" viewBox="0 0 17 17" fill="none" aria-hidden="true">
             <circle cx="7.5" cy="7.5" r="6" stroke="currentColor" stroke-width="1.5"/>
             <line x1="12" y1="12" x2="16" y2="16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
           </svg>
           <input id="guest-q" type="search" placeholder="Filter guests…"
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-            value="${esc(guestFilter)}" inputmode="search">
+            value="${esc(guestFilter)}" inputmode="search" aria-label="Filter guests">
           <button class="search-clear ${guestFilter ? 'visible' : ''}" id="clear-gq" aria-label="Clear">×</button>
         </div>
       </div>
@@ -988,37 +953,33 @@
       document.getElementById('guest-q')?.focus();
     });
 
-    // Wire row keyboard nav
-    document.querySelectorAll('.ep-row[role="button"]').forEach(row => {
-      row.addEventListener('keydown', e => { if (e.key === 'Enter') row.click(); });
-    });
   }
 
   /* ───────────────────────────────────────────────────────────────────────────
    * ABOUT VIEW
    * ─────────────────────────────────────────────────────────────────────────── */
   function renderAbout() {
-    const total = episodes ? episodes.length.toLocaleString() : '—';
+    const count = n => n.toLocaleString('en-US');
+    const graded = g => count(episodes.filter(e => e.grade === g).length);
+    setTitle('About');
     document.getElementById('view').innerHTML = `
       <div class="about-body">
+        <h1 class="show-hero__title">About</h1>
+
         <h2>What is this?</h2>
-        <p>A complete episode index for Martha Stewart's television work — ${total} episodes across twelve programs, 1986 to now. Search by ingredient, guest, holiday, or place. It is a good thing.</p>
+        <p>An index of Martha Stewart's television work: ${count(episodes.length)} episodes across ${Object.keys(showSeasons).length} programs, ${yearSpan(episodes)}. Search by ingredient, guest, holiday, or place. It is a good thing.</p>
 
         <h2>Sources</h2>
         <p>Episode data compiled from TheTVDB, IMDb, TV Guide, Yidio, Wikipedia, and marthastewart.tv. Photographs courtesy of marthastewart.tv (Vimeo OTT). Hallmark-era episodes (Seasons 10–11, 2002–2004) recovered from the marthastewart.tv streaming archive in May 2026.</p>
 
+        <h2>How sure we are</h2>
+        <p>Every episode carries one of four labels. <em>${GRADES.confirmed}</em>, ${graded('confirmed')} episodes: recorded in two or more independent sources. <em>${GRADES.single}</em>, ${graded('single')}: recorded in one episode listing. <em>${GRADES.partial}</em>, ${graded('partial')}: documented from limited sources. <em>${GRADES.inferred}</em>, ${graded('inferred')}: stands for a broadcast of the season whose title has not been found.</p>
+
         <h2>Design</h2>
-        <p>Typography: Cormorant Garamond (display) and Libre Caslon Text (body), self-hosted from Google Fonts. Palette drawn from <em>Martha Stewart Living</em>, 1990–1999, art-directed by Gael Towey. The design prefers restraint: no gradients, no shadows, no rounded corners greater than 10px on this page.</p>
+        <p>Set in Bodoni Moda and EB Garamond. Palette drawn from <em>Martha Stewart Living</em>, 1990–1999, art-directed by Gael Towey.</p>
 
-        <h2>Confidence</h2>
-        <p>Each episode carries a confidence label: <em>confirmed</em> means a reliable primary source; <em>partial</em> means a date placeholder; <em>inferred</em> means an educated guess. About 38% of episodes are confirmed.</p>
-
-        <h2>Archive</h2>
-        <p>Desktop version and full archive: <a href="https://martha.fly.dev" target="_blank">martha.fly.dev</a></p>
-
-        <p style="margin-top:32px;font-size:13px;color:var(--ink-whisper);">
-          Built May 2026 · It is a good thing.
-        </p>
+        <h2>The full site</h2>
+        <p><a href="/">Desktop version</a></p>
       </div>
     `;
   }
@@ -1054,12 +1015,12 @@
    * TAB BAR
    * ─────────────────────────────────────────────────────────────────────────── */
   function updateTabBar(path) {
-    const tabs = document.querySelectorAll('.tab-bar__item');
-    tabs.forEach(t => t.classList.remove('active'));
-    if (path === '/' || path === '')          tabs[0]?.classList.add('active');
-    else if (path.startsWith('/guests'))      tabs[1]?.classList.add('active');
-    else if (path.startsWith('/random'))      tabs[2]?.classList.add('active');
-    else if (path.startsWith('/about'))       tabs[3]?.classList.add('active');
+    document.querySelectorAll('.tab-bar__item').forEach(tab => {
+      const current = tab.getAttribute('href') === '/m' + path;
+      tab.classList.toggle('active', current);
+      if (current) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    });
   }
 
   /* ───────────────────────────────────────────────────────────────────────────
@@ -1073,89 +1034,82 @@
     return { path, search: u.searchParams };
   }
 
-  function route(url) {
-    const { path, search } = parsePath(url);
+  function route() {
+    const { path, search } = parsePath(window.location.href);
     updateTopBar(path);
     updateTabBar(path);
 
-    // Restore home state from URL params
-    if (path === '/' || path === '') {
+    if (path === '/') {
       query        = search.get('q') || '';
-      const showParam = search.get('show');
       // No param: the default show. 'all': every show (a guest or topic search).
-      filterShow   = showParam === null || showParam === '' ? 'martha-stewart-living' : showParam === 'all' ? '' : showParam;
+      const show   = search.get('show') || DEFAULT_SHOW;
+      filterShow   = show === 'all' ? '' : show;
       filterYear   = search.get('year') || '';
       filterSeason = search.get('season') || '';
-      renderHome();
-      document.getElementById('view')?.scrollTo(0, 0);
-      return;
+      return renderHome();
     }
-
-    // Episode detail
-    const epM = path.match(/^\/episode\/(.+)$/);
-    if (epM) {
-      renderEpisodeDetail(decodeURIComponent(epM[1]));
-      document.getElementById('view')?.scrollTo(0, 0);
-      return;
-    }
-
-    // Show season: /show/:slug/s:n
-    const seasonM = path.match(/^\/show\/([^/]+)\/s(\d+)$/);
-    if (seasonM) {
-      renderShow(decodeURIComponent(seasonM[1]), Number(seasonM[2]));
-      document.getElementById('view')?.scrollTo(0, 0);
-      return;
-    }
-
-    // Show overview
-    const showM = path.match(/^\/show\/([^/]+)$/);
-    if (showM) {
-      renderShow(decodeURIComponent(showM[1]), null);
-      document.getElementById('view')?.scrollTo(0, 0);
-      return;
-    }
-
-    // Guests
-    if (path === '/guests') {
-      renderGuests();
-      document.getElementById('view')?.scrollTo(0, 0);
-      return;
-    }
-
-    // Random
-    if (path === '/random') { navigateRandom(); return; }
-
-    // About
-    if (path === '/about') {
-      renderAbout();
-      document.getElementById('view')?.scrollTo(0, 0);
-      return;
-    }
-
-    // Fallback to home
-    navigate('/');
+    const episode = path.match(/^\/episode\/([^/]+)$/);
+    if (episode) return renderEpisodeDetail(decodeURIComponent(episode[1]));
+    const show = path.match(/^\/show\/([^/]+)(?:\/s(\d+))?$/);
+    if (show) return renderShow(decodeURIComponent(show[1]), show[2] ? Number(show[2]) : null);
+    if (path === '/guests') return renderGuests();
+    if (path === '/random') return renderRandom();
+    if (path === '/about') return renderAbout();
+    renderNotFound('Page not found');
   }
 
-  function navigate(path) {
-    const url = '/m' + path;
-    history.pushState({}, '', url);
-    route(url);
+  /* Each history entry remembers its scroll position (y) and how many app pages lie behind it (depth). */
+  history.scrollRestoration = 'manual';
+  let scrollTimer = 0;
+  const saveScroll = () => history.replaceState({ ...history.state, y: window.scrollY }, '');
+  window.addEventListener('scroll', () => {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(saveScroll, 150);
+  }, { passive: true });
+
+  let shown = window.location.pathname; // the page on screen, which popstate has already left
+
+  function go(href, { replace = false } = {}) {
+    clearTimeout(scrollTimer);
+    const depth = history.state?.depth ?? 0;
+    if (replace || href === window.location.pathname + window.location.search) {
+      history.replaceState({ depth }, '', href);
+    } else {
+      saveScroll();
+      history.pushState({ depth: depth + 1 }, '', href);
+    }
+    route();
+    shown = window.location.pathname;
+    window.scrollTo(0, 0);
+    focusView();
   }
 
-  function setQueryAndGo(q) {
-    query = q;
-    navigate('/?q=' + encodeURIComponent(q) + '&show=all');
-    setTimeout(() => document.getElementById('q')?.focus(), 50);
+  function onPopState() {
+    if (!episodes) return;
+    clearTimeout(scrollTimer);
+    const left = shown;
+    route();
+    shown = window.location.pathname;
+    window.scrollTo(0, history.state?.y ?? 0);
+    focusView([...document.querySelectorAll('#view a')].find(a => a.getAttribute('href') === left));
+  }
+
+  /* A new view replaces the element that had focus. Start at its heading, or at the link that led away. */
+  function focusView(link) {
+    const el = link ?? document.querySelector('#view h1');
+    if (!link) el?.setAttribute('tabindex', '-1');
+    el?.focus({ preventScroll: true });
   }
 
   // One delegated handler for every [data-action]; the CSP allows no inline handlers.
   function runAction(el) {
-    const arg = el.dataset.arg ?? '';
     switch (el.dataset.action) {
-      case 'navigate': navigate(arg); break;
-      case 'query': setQueryAndGo(arg); break;
-      case 'focus': document.getElementById(arg)?.focus(); break;
-      case 'back': history.back(); break;
+      case 'focus': document.getElementById(el.dataset.arg)?.focus(); break;
+      case 'back':
+        // Opened from outside, the entry behind this one belongs to another site.
+        if (history.state?.depth) history.back();
+        else go('/m/', { replace: true });
+        break;
       case 'more': {
         const before = listLimit;
         listLimit += PAGE;
@@ -1166,13 +1120,11 @@
     }
   }
   document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link = e.target.closest?.('a[href^="/m/"]');
+    if (link && episodes) { e.preventDefault(); go(link.getAttribute('href')); return; }
     const el = e.target.closest?.('[data-action]');
-    if (el) { e.preventDefault(); runAction(el); }
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    const el = e.target.closest?.('[data-action][role="button"]');
-    if (el) { e.preventDefault(); runAction(el); }
+    if (el) runAction(el);
   });
   document.addEventListener('load', (e) => {
     if (e.target instanceof HTMLImageElement && e.target.hasAttribute('data-fade')) e.target.classList.add('loaded');
@@ -1186,12 +1138,12 @@
    * ─────────────────────────────────────────────────────────────────────────── */
   function buildShell() {
     document.getElementById('app').innerHTML = `
-      <div id="top-bar" class="top-bar" role="banner"></div>
+      <header id="top-bar" class="top-bar"></header>
 
-      <div id="view" class="view" role="main"></div>
+      <main id="view" class="view"></main>
 
-      <nav class="tab-bar" role="navigation" aria-label="Main navigation">
-        <button class="tab-bar__item active" data-action="navigate" data-arg="/" aria-label="Home">
+      <nav class="tab-bar" aria-label="Main">
+        <a class="tab-bar__item" href="/m/">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
             <!-- Chimney — set slightly right of center, classic colonial -->
             <rect x="13.5" y="1.5" width="2.5" height="5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
@@ -1212,14 +1164,14 @@
             <line x1="14.5" y1="14.5" x2="17.5" y2="14.5" stroke="currentColor" stroke-width="0.8"/>
           </svg>
           Home
-        </button>
-        <button class="tab-bar__item" data-action="navigate" data-arg="/guests">
+        </a>
+        <a class="tab-bar__item" href="/m/guests">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
             <circle cx="11" cy="8" r="4" stroke="currentColor" stroke-width="1.6"/>
             <path d="M3 20c0-4.4 3.6-8 8-8s8 3.6 8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
           Guests
-        </button>
+        </a>
         <a class="tab-bar__item" href="/places/map">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
             <path d="M11 2.5c-3 0-5.5 2.4-5.5 5.5 0 4.2 5.5 11.5 5.5 11.5s5.5-7.3 5.5-11.5C16.5 4.9 14 2.5 11 2.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
@@ -1227,7 +1179,7 @@
           </svg>
           Map
         </a>
-        <button class="tab-bar__item" data-action="navigate" data-arg="/random" aria-label="Random episode">
+        <a class="tab-bar__item" href="/m/random">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
             <circle cx="11" cy="11" r="9" stroke="currentColor" stroke-width="1.6"/>
             <circle cx="11" cy="11" r="2" fill="currentColor"/>
@@ -1237,15 +1189,15 @@
             <circle cx="15" cy="14" r="1.2" fill="currentColor"/>
           </svg>
           Random
-        </button>
-        <button class="tab-bar__item" data-action="navigate" data-arg="/about" aria-label="About">
+        </a>
+        <a class="tab-bar__item" href="/m/about">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
             <circle cx="11" cy="11" r="9" stroke="currentColor" stroke-width="1.6"/>
             <line x1="11" y1="10" x2="11" y2="16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             <circle cx="11" cy="7" r="1.1" fill="currentColor"/>
           </svg>
           About
-        </button>
+        </a>
       </nav>
     `;
   }
@@ -1258,17 +1210,20 @@
     document.getElementById('view').innerHTML =
       '<div class="state-loading">Loading…</div>';
 
-    window.addEventListener('popstate', () => route(window.location.href));
+    window.addEventListener('popstate', onPopState);
 
     try {
       await Promise.all([loadEpisodes(), loadChips()]);
-      route(window.location.href);
+      const y = history.state?.y ?? 0;
+      route();
+      shown = window.location.pathname;
+      window.scrollTo(0, y);
     } catch (err) {
       console.error(err);
       document.getElementById('view').innerHTML = `
         <div class="state-empty">
           <p class="state-empty__title">Could not load episodes</p>
-          <p class="state-empty__sub">Please try refreshing the page.</p>
+          <p class="state-empty__sub">Reload the page to try again.</p>
         </div>`;
     }
   }
