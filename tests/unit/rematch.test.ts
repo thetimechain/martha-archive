@@ -6,6 +6,7 @@ import {
   namedCredit,
   planMatches,
   planRecords,
+  playlistCredits,
   resolveEntities,
   titleHits,
   tokens,
@@ -226,8 +227,9 @@ describe("namedCredit", () => {
   const credit = (entity_slug: string, source = "collection:a-playlist"): Link => ({ episode_id: "e", entity_slug, source, context: "MSL Season 7 Episode 052V" });
   const listing = { title: "MSL Season 7 Episode 052V", rundown: "- Omelets\n- Bird Breed - Finches", episodeTitle: "Omelets" };
 
-  it("drops a credit that only a playlist gives", () => {
+  it("leaves a credit that only a playlist gives to playlistCredits", () => {
     expect(namedCredit(credit("marc-morrone"), listing)).toBeNull();
+    expect(namedCredit(credit("marc-morrone", "playlist-named"), listing)).toBeNull();
     expect(namedCredit(credit("parrots-of-the-world"), { ...listing, title: "Parrots of the World" })).toBeNull();
   });
   it("keeps it, and says where the name is, when the video or the episode names the person", () => {
@@ -239,6 +241,30 @@ describe("namedCredit", () => {
   it("leaves every other kind of credit alone", () => {
     const l = credit("marc-morrone", "llm-segment");
     expect(namedCredit(l, listing)).toBe(l);
+  });
+});
+
+describe("playlistCredits", () => {
+  const plan = { matches: new Map([["a", 1], ["b", 2], ["martha-stewart-living-s01e24", 3]].map(([id, vhxId]) => [id as string, { vhxId: vhxId as number, score: "1.000:air_date" }])) };
+  const his = "Petkeeping with Marc Morrone";
+  const people = new Set(["marc-morrone", "mrs-kostyra", "parrots-of-the-world"]);
+  const run = (items: [string, number][], credits: Link[] = []) => playlistCredits(items.map(([playlist, vhx_id]) => ({ playlist, vhx_id })), plan, people, credits);
+
+  it("credits the person a playlist is named for, and says so", () => {
+    expect(run([[his, 1], ['"Big Martha" Kostyra\'s Family Favorite Recipes', 2]])).toEqual([
+      { episode_id: "a", entity_slug: "marc-morrone", source: "playlist-named", context: his },
+      { episode_id: "b", entity_slug: "mrs-kostyra", source: "playlist-named", context: '"Big Martha" Kostyra\'s Family Favorite Recipes' },
+    ]);
+  });
+  it("credits nobody from a playlist that names nobody, nor for a video with no episode", () => {
+    expect(run([["Creature Comforts: Learn How to Keep Your Furry Family Happy and Safe", 1], [his, 99]])).toEqual([]);
+  });
+  it("adds nothing where a credit already says more, and lists an episode once", () => {
+    const said: Link = { episode_id: "a", entity_slug: "marc-morrone", source: "rundown", context: "- Ask Marc - Dogs I" };
+    expect(run([[his, 1], [his, 2], [his, 2]], [said]).map((l) => l.episode_id)).toEqual(["b"]);
+  });
+  it("leaves out the 1994 episode that predates Marc Morrone", () => {
+    expect(run([[his, 3]])).toEqual([]);
   });
 });
 

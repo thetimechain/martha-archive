@@ -245,6 +245,7 @@ export function resolveEntities(entities: Entity[]): Map<string, string | null> 
 }
 
 const PLAYLIST = "collection:";
+const PLAYLIST_NAMED = "playlist-named";
 /** How the listings name the people who have a playlist. */
 const NAMED: Record<string, RegExp> = {
   "marc-morrone": /\bmorrone\b|\bask marc\b/i,
@@ -253,8 +254,9 @@ const NAMED: Record<string, RegExp> = {
 
 export type Listing = { title: string | null; rundown: string | null; episodeTitle: string | null };
 
-/** Being in a person's playlist is not a credit. It becomes one when the video or its episode names them. */
+/** The words that name the person, when the video or its episode has them. Credits resting on a playlist are worked out again by playlistCredits. */
 export function namedCredit(link: Link, listing: Listing): Link | null {
+  if (link.source === PLAYLIST_NAMED) return null;
   if (!link.source.startsWith(PLAYLIST)) return link;
   const name = NAMED[link.entity_slug];
   if (!name) return null;
@@ -262,6 +264,30 @@ export function namedCredit(link: Link, listing: Listing): Link | null {
   const line = listing.rundown?.split(/\r?\n/).find((l) => name.test(l));
   if (line) return { ...link, source: "rundown", context: line.trim() };
   return listing.episodeTitle && name.test(listing.episodeTitle) ? { ...link, source: "episode-title", context: null } : null;
+}
+
+/** Episodes in a person's playlist that are not theirs, by "person episode". */
+const NOT_THEIRS: Record<string, string> = {
+  "marc-morrone martha-stewart-living-s01e24": "February 1994, years before he joined; its one pet segment is about ant-free bowls",
+};
+
+export type PlaylistItem = { playlist: string; vhx_id: number };
+
+/** A playlist named for a person credits them on its episodes, unless a credit says more. One that names nobody credits nobody. */
+export function playlistCredits(items: PlaylistItem[], plan: Pick<Plan, "matches">, people: Set<string>, credits: Link[]): Link[] {
+  const owner = new Map([...plan.matches].map(([id, m]) => [m.vhxId, id]));
+  const credited = new Set(credits.map((l) => `${l.entity_slug} ${l.episode_id}`));
+  const out: Link[] = [];
+  for (const { playlist, vhx_id } of items) {
+    const episode = owner.get(vhx_id);
+    for (const [slug, name] of Object.entries(NAMED)) {
+      const k = `${slug} ${episode}`;
+      if (!episode || !people.has(slug) || !name.test(playlist) || credited.has(k) || NOT_THEIRS[k]) continue;
+      credited.add(k);
+      out.push({ episode_id: episode, entity_slug: slug, source: PLAYLIST_NAMED, context: playlist });
+    }
+  }
+  return out;
 }
 
 /** A credit belongs to the video it was read from, so it follows the video to its episode. */
@@ -362,10 +388,14 @@ export async function rematch(tx: TransactionSql) {
   const titleOf = new Map(episodes.map((e) => [e.id, e.title]));
   const followed = moveLinks(links, videoOf, plan, resolved);
   check(followed.length >= links.length * 0.5, `credits would fall from ${links.length} to ${followed.length}`);
-  const moved = followed.flatMap((l) => {
+  const credits = followed.flatMap((l) => {
     const v = byId.get(matches.get(l.episode_id)!.vhxId);
     return namedCredit(l, { title: v?.title ?? null, rundown: v?.rundown ?? null, episodeTitle: titleOf.get(l.episode_id) ?? null }) ?? [];
   });
+  const playlistItems = await tx<PlaylistItem[]>`
+    SELECT c.name AS playlist, i.vhx_id FROM mst_collection_items i JOIN mst_collections c ON c.slug = i.collection_slug ORDER BY c.id, i.position, i.id`;
+  const fromPlaylists = playlistCredits(playlistItems, plan, new Set([...resolved.values()].flatMap((slug) => slug ?? [])), credits);
+  const moved = [...credits, ...fromPlaylists];
 
   const rows = episodes
     .filter((e) => !merged.has(e.id))
@@ -451,7 +481,7 @@ export async function rematch(tx: TransactionSql) {
       INSERT INTO import_runs (finished_at, source_files, rows_per_table)
       VALUES (now(), ${tx.json(["rematch"])}, ${tx.json(await linkSummary(tx))})`;
   }
-  return { plan, countsBefore, countsAfter: await linkSummary(tx), changed, dated: dates.length, creditsLost, playlistOnly: followed.length - moved.length, unowned, episodes, added };
+  return { plan, countsBefore, countsAfter: await linkSummary(tx), changed, dated: dates.length, creditsLost, fromPlaylists: fromPlaylists.length, unowned, episodes, added };
 }
 
 class DryRun extends Error {}
@@ -469,7 +499,7 @@ async function main(apply: boolean) {
       console.log(`[rematch] video records merged into episodes: ${r.plan.merged.size}; dated from their code: ${r.dated}`);
       console.log(`[rematch] records added for programmes with no episode: ${r.added.length}; second uploads and clips left out: ${r.unowned.length} ${r.unowned.map((v) => v.slug).join(" ")}`);
       console.log(`[rematch] credits dropped with their video: ${r.creditsLost.length}`);
-      console.log(`[rematch] credits dropped because only a playlist gave them: ${r.playlistOnly}`);
+      console.log(`[rematch] credits resting on a playlist named for the person: ${r.fromPlaylists}`);
       console.table(Object.fromEntries(Object.keys(r.countsBefore).map((k) => [k, { before: r.countsBefore[k], after: r.countsAfter[k] }])));
       console.log(r.changed.length ? `[rematch] changed: ${r.changed.join(", ")}` : "[rematch] nothing to change");
       if (!apply) throw new DryRun();

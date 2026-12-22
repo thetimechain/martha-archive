@@ -10,7 +10,7 @@ export const SYNOPSES: Readonly<Record<string, string>> = {
 /** Person -> biography. */
 export const BIOGRAPHIES: Readonly<Record<string, string>> = {
   "marc-morrone":
-    "Pet expert, born in the Bronx in 1960. He founded the Parrots of the World pet shop in Rockville Centre, New York, with Nick Guerra in 1978. On Martha Stewart Living he answered questions about dogs, cats, birds and rabbits in the segment Ask Marc. He was later the host of Petkeeping with Marc Morrone, and appeared on The Martha Stewart Show. His memoir, A Man for All Species, was published in 2010.",
+    "Pet expert, born in the Bronx in 1960. He founded the Parrots of the World pet shop in Rockville Centre, New York, with Nick Guerra in 1978. On Martha Stewart Living he talked about dogs, cats, birds, rabbits and reptiles, and answered questions in the segment Ask Marc. He was later the host of Petkeeping with Marc Morrone, and appeared on The Martha Stewart Show. His memoir, A Man for All Species, was published in 2010.",
   "mrs-kostyra":
     "Martha Stewart's mother, Martha Kostyra, called Big Martha in the family. She was born in Buffalo, New York, in 1914, and died in 2007. On Martha Stewart Living she cooked family recipes with her daughter, among them pierogi, babka, chrusciki, stuffed cabbage and meatloaf. The program marked her birthday with an episode, and she was a guest on The Martha Stewart Show.",
 };
