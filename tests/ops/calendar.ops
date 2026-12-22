@@ -1,7 +1,20 @@
-# Calendar days placed by the season calendar say so.
+# Every show by broadcast day. Known days are links; inferred days say so and are not.
+goto /calendar
+expect text On this day
+expect count ".cal-month .is-titled a" >=50
+expect count ".cal-years a" >=30
+expect no-overflow
 goto /calendar/2007
-expect text Every marked day is placed by the season calendar
-expect count ".calendar-cell.is-inferred" >=100
-goto /gaps
-expect text Date inferred
-expect text 1,107 episodes
+expect text Outlined days are broadcasts of The Martha Stewart Show placed by its season calendar
+expect count ".cal-month .is-inferred" >=100
+expect count ".cal-month .is-inferred a" 0
+expect count ".cal-month .is-titled a" >=5
+tap link:2008
+expect url /calendar/2008
+goto /calendar/2002
+expect text Day not recorded
+goto /calendar/1987
+expect status 404
+goto /calendar/1999x
+expect status 404
+expect unique-ids
