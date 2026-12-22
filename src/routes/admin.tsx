@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { desc } from "drizzle-orm";
 import { Layout } from "../views/components/Layout.js";
@@ -47,9 +48,9 @@ const refused = (c: Context) => loginPage(c, 503, "Sign-in is off. The server ne
 adminRoute.get("/admin/login", (c) => (sessions ? loginPage(c, 200) : refused(c)));
 
 // Five tries, then one more every three minutes.
-adminRoute.post("/admin/login", rateLimit({ burst: 5, perSecond: 1 / 180 }), sameOriginOnly, async (c) => {
+adminRoute.post("/admin/login", rateLimit({ burst: 5, perSecond: 1 / 180 }), sameOriginOnly, bodyLimit({ maxSize: 4096, onError: (c) => c.text("Too large.\n", 413) }), async (c) => {
   if (!sessions) return refused(c);
-  const { token } = await c.req.parseBody();
+  const { token } = await c.req.parseBody().catch(() => ({ token: undefined }));
   if (typeof token !== "string" || !sessions.accepts(token)) return loginPage(c, 401, "That token is not right.");
   setCookie(c, COOKIE, sessions.issue(), {
     httpOnly: true,

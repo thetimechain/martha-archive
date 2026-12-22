@@ -22,14 +22,18 @@ export type EpisodeQuery = {
 
 type Raw = string | string[] | undefined;
 
+// Each value costs a query, so one address may not ask for thousands.
+const MAX_VALUES = 10;
+const MAX_LENGTH = 100;
+
 function multi(v: Raw): string[] {
   const values = [v ?? []].flat().flatMap((s) => stripNul(s).split(","));
-  return [...new Set(values.map((s) => s.trim()).filter(Boolean))];
+  return [...new Set(values.map((s) => s.trim().slice(0, MAX_LENGTH)).filter(Boolean))].slice(0, MAX_VALUES);
 }
 
 function single(v: Raw): string | undefined {
   const s = Array.isArray(v) ? v[0] : v;
-  return (s && stripNul(s).trim()) || undefined;
+  return (s && stripNul(s).trim().slice(0, MAX_LENGTH).trim()) || undefined;
 }
 
 function oneOf<T extends string>(allowed: readonly T[], v: Raw): T | undefined {

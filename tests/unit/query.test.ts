@@ -56,6 +56,17 @@ describe("parseEpisodeQuery on hostile input", () => {
   });
 });
 
+describe("limits on one address", () => {
+  it("keeps at most ten values of a filter", () => {
+    const many = Array.from({ length: 2600 }, (_, i) => `t${i}`).join(",");
+    const p = parseEpisodeQuery({ topic: many, show: many, tag: [many, many], theme: many });
+    for (const values of [p.topic, p.show, p.tag, p.theme]) expect(values).toHaveLength(10);
+  });
+  it("shortens a very long search", () => {
+    expect(parseEpisodeQuery({ q: "pie ".repeat(5000) }).q!.length).toBeLessThanOrEqual(100);
+  });
+});
+
 describe("calcLastPage", () => {
   it("returns 1 for empty results", () => {
     expect(calcLastPage(0, 24)).toBe(1);

@@ -1,9 +1,10 @@
 // Stands in for the marthastewart.tv catalog, which this repository does not hold.
 // CI runs it on a fresh import so that photographs, collections, and links to people and places
-// have something to show. Every name, text and address here was written for the tests.
+// have something to show. Every text and address here was written for the tests.
 import "dotenv/config";
 import postgres from "postgres";
 import { regrade } from "../../src/import/regrade.js";
+import { MERGED_PLACES, REMOVED_PEOPLE, REMOVED_PLACES } from "../../src/lib/merged-entities.js";
 import { MATCH } from "../../src/lib/rundown.js";
 
 const url = new URL(process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? "postgres://unset");
@@ -56,9 +57,16 @@ const LINKS: Record<string, string[]> = {
   "jonathan-adler": ["msl-s07e122"],
 };
 
+const PETKEEPING = "Petkeeping with Marc Morrone";
+const CREDIT: Record<string, { source: string; context: string }> = {
+  "marc-morrone": { source: "playlist-named", context: PETKEEPING },
+};
+
 const COLLECTIONS = [
   { slug: "fixture-flowers", name: "Flowers, a test list", videos: [0, 1] },
   { slug: "fixture-mixed", name: "Everything, a test list", videos: [0, 1, 2, 3, 4] },
+  // Named for a person, so its name is the reason given for that person's credits.
+  { slug: "petkeeping-with-marc-morrone", name: PETKEEPING, videos: [3] },
 ];
 
 const sql = postgres(url.href, { max: 1 });
@@ -94,6 +102,7 @@ try {
         mst_vhx_id: FIRST_VIDEO + i,
         mst_match_score: `1.000:${v.match}`,
         mst_canonical_url: `https://example.com/videos/${i}`,
+        mst_duration_seconds: 42 * 60,
       });
     }
 
@@ -108,14 +117,19 @@ try {
         title: `Test video ${v + 1}`,
         description: VIDEOS[v]!.rundown,
         photo_url: PHOTO,
+        duration_seconds: 42 * 60,
         canonical_url: `https://example.com/videos/${v}`,
       })),
     );
     await tx`INSERT INTO mst_collection_items ${tx(items)} ON CONFLICT DO NOTHING`;
     const links = Object.entries(LINKS).flatMap(([entity_slug, episodes]) =>
-      episodes.map((episode_id) => ({ episode_id, entity_slug, source: "fixture" })),
+      episodes.map((episode_id) => ({ episode_id, entity_slug, ...CREDIT[entity_slug] ?? { source: "fixture", context: null } })),
     );
     await tx`INSERT INTO mst_episode_entities ${tx(links)} ON CONFLICT DO NOTHING`;
+    // rematch takes these out of the directory; entities.json still lists them.
+    const gone = [...Object.keys(MERGED_PLACES), ...REMOVED_PLACES, ...REMOVED_PEOPLE];
+    await tx`DELETE FROM mst_episode_entities WHERE entity_slug = ANY(${gone})`;
+    await tx`DELETE FROM mst_entities WHERE slug = ANY(${gone})`;
     await regrade(tx);
     console.log(`fixture: ${VIDEOS.length} videos, ${COLLECTIONS.length} collections, ${links.length} links`);
   });

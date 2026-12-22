@@ -91,6 +91,16 @@ describe("admin sign-in", () => {
     expect(res.status).toBe(429);
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
+  it("refuses a large body, and survives a malformed one", async () => {
+    expect((await signIn("x".repeat(5000), "192.0.2.41")).status).toBe(413);
+    const res = await app.request("/admin/login", {
+      method: "POST",
+      body: "not multipart",
+      headers: { "Fly-Client-IP": "192.0.2.42", "Content-Type": "multipart/form-data; boundary=x" },
+    });
+    expect(res.status).toBeLessThan(500);
+  });
+
   it("has no import route", async () => {
     expect((await app.request("/admin/reimport", { method: "POST" })).status).toBe(404);
   });
