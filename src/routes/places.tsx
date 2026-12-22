@@ -1,334 +1,224 @@
 import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
-import { sql } from "../db/client.js";
-import { fetchLastImport, fetchRowCounts, fetchConnections } from "../db/queries.js";
-import { canonical, breadcrumbsJsonLd } from "../lib/seo.js";
-import { wikiLinksFor } from "../lib/wiki-links.js";
+import { PageHead } from "../views/components/Breadcrumbs.js";
+import { Appearances, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
+import { fetchDirectory, span, type Place } from "../db/pages/people.js";
+import type { PlaceGroup } from "../db/pages/directory-text.js";
+import { formatDate } from "../views/components/EpisodeCard.js";
+import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
+import { breadcrumbsJsonLd, canonical } from "../lib/seo.js";
 import { allCoords } from "../lib/places-geo.js";
 import { env } from "../lib/env.js";
 import { safeJsonForScriptTag } from "../lib/safe-json.js";
 
 export const placesRoute = new Hono();
 
-type PlaceRow = {
-  slug: string;
-  name: string;
-  kind: string;
-  role: string | null;
-  mentions: number;
-};
+type ListedGroup = Exclude<PlaceGroup, "segments">;
 
-const KIND_LABEL: Record<string, string> = {
-  business: "Business",
-  restaurant: "Restaurant",
-  museum: "Museum",
-  garden: "Garden",
-  farm: "Farm",
-  zoo: "Zoo",
-  park: "Park",
-  location: "Location",
-  residence: "Residence",
-  event: "Event",
-  organization: "Organization",
-  "historic-house": "Historic house",
-  "field-trip": "Field trip",
-};
+const GROUPS: { key: ListedGroup; label: string; one: string }[] = [
+  { key: "homes", label: "Homes", one: "Home" },
+  { key: "farms", label: "Farms and nurseries", one: "Farm or nursery" },
+  { key: "gardens", label: "Gardens, parks and zoos", one: "Garden or park" },
+  { key: "museums", label: "Museums and historic houses", one: "Museum or historic house" },
+  { key: "businesses", label: "Shops, restaurants and makers", one: "Shop, restaurant or maker" },
+  { key: "towns", label: "Towns and landmarks", one: "Town or landmark" },
+  { key: "events", label: "Events and organizations", one: "Event or organization" },
+  { key: "other", label: "Other places", one: "Place" },
+];
 
-const KIND_GROUP: Record<string, string> = {
-  business: "Businesses she visited",
-  restaurant: "Businesses she visited",
-  museum: "Museums",
-  garden: "Gardens",
-  farm: "Farms & nurseries",
-  zoo: "Zoos & parks",
-  park: "Zoos & parks",
-  location: "Locations & landscapes",
-  residence: "Martha's own places",
-  event: "Annual events",
-  organization: "Organizations",
-  "historic-house": "Historic houses",
-  "field-trip": "Other field trips",
-};
+const isGroup = (value: string | undefined): value is ListedGroup => GROUPS.some((g) => g.key === value);
+
+const Views = ({ current, kind }: { current: "list" | "map"; kind?: string }) => (
+  <nav aria-label="View">
+    <ul class="views">
+      <li>
+        <a href={kind ? `/places?kind=${kind}` : "/places"} aria-current={current === "list" ? "page" : undefined}>
+          List
+        </a>
+      </li>
+      <li>
+        <a href={kind ? `/places/map?kind=${kind}` : "/places/map"} aria-current={current === "map" ? "page" : undefined}>
+          Map
+        </a>
+      </li>
+    </ul>
+  </nav>
+);
 
 placesRoute.get("/places", async (c) => {
-  const [places, lastImport, counts] = await Promise.all([
-    sql<PlaceRow[]>`
-      SELECT slug, name, kind, role, mentions
-      FROM mst_entities
-      WHERE entity_type = 'place'
-      ORDER BY mentions DESC, name ASC
-    `,
-    fetchLastImport(),
-    fetchRowCounts(),
-  ]);
-
-  // group by kind
-  const groups = new Map<string, PlaceRow[]>();
-  for (const p of places) {
-    const key = KIND_GROUP[p.kind] ?? "Other";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(p);
-  }
-  // alphabetical jump-to (all places)
-  const alpha = new Map<string, PlaceRow[]>();
-  for (const p of places) {
-    const letter = p.name.trim().charAt(0).toUpperCase();
-    if (!alpha.has(letter)) alpha.set(letter, []);
-    alpha.get(letter)!.push(p);
-  }
-  const letters = [...alpha.keys()].sort();
-  const GROUP_ORDER = [
-    "Martha's own places",
-    "Businesses she visited",
-    "Farms & nurseries",
-    "Gardens",
-    "Museums",
-    "Historic houses",
-    "Zoos & parks",
-    "Annual events",
-    "Locations & landscapes",
-    "Organizations",
-    "Other field trips",
-    "Other",
-  ];
+  const kind = c.req.query("kind");
+  if (kind !== undefined && !isGroup(kind)) return c.redirect("/places", 302);
+  const [directory, lastImport, counts] = await Promise.all([fetchDirectory(), fetchLastImport(), fetchRowCounts()]);
+  const listed = directory.places.filter((p) => p.listed);
+  const linked = listed.filter((p) => p.episodes.length > 0);
+  const mentioned = listed.filter((p) => p.episodes.length === 0 && (!kind || p.group === kind));
+  const groups = GROUPS.map((g) => ({ ...g, places: linked.filter((p) => p.group === g.key) })).filter((g) => g.places.length > 0);
+  const shown = kind ? groups.filter((g) => g.key === kind) : groups;
+  const label = GROUPS.find((g) => g.key === kind)?.label;
 
   return c.html(
     <Layout
-      title="Field Trips & Places"
-      description="Every farm, bakery, museum, gallery, garden, and location featured on Martha Stewart Living. From Murray McMurray Hatchery to Balthazar Bakery to Peckerwood Garden."
+      title={label ? `Places: ${label}` : "Places"}
+      section="places"
+      styles={["hubs"]}
+      description={`${linked.length} farms, gardens, museums, shops and towns named in episodes of Martha Stewart's television shows, each with a list of episodes.`}
       canonical={canonical("/places")}
-      jsonLd={[breadcrumbsJsonLd([{ name: "Archive", url: canonical("/") }, { name: "Places", url: canonical("/places") }])]}
+      jsonLd={[
+        breadcrumbsJsonLd([
+          { name: "Archive", url: canonical("/") },
+          { name: "Places", url: canonical("/places") },
+        ]),
+      ]}
       footerMeta={{ lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? 0 }}
     >
-      <div class="page" style="padding-top:var(--space-5);padding-bottom:var(--space-8);">
-        <header style="border-bottom:var(--hairline-bold);padding-bottom:var(--space-4);margin-bottom:var(--space-6);">
-          <p class="smallcap-eyebrow" style="color:var(--body-text);margin-bottom:var(--space-2);">Martha Stewart Living Television</p>
-          <h1 class="display">Where Martha went.</h1>
-          {places.length > 0 ? (
-            <p class="caption" style="font-size:var(--size-body);font-style:italic;color:var(--mid-gray);margin-top:var(--space-2);max-width:var(--measure-prose);">
-              {places.length} farms, bakeries, museums, gardens, and field-trip destinations drawn from
-              the marthastewart.tv archive. Some you've heard of (Balthazar, the Metropolitan Museum).
-              Some you haven't (Murray McMurray Hatchery, Peckerwood Garden, Gilberties Herb Farm).
-            </p>
-          ) : (
-            <p class="caption" style="font-size:var(--size-body);font-style:italic;color:var(--mid-gray);margin-top:var(--space-2);max-width:var(--measure-prose);">
-              No places are loaded yet — this hub is populated by the entity pipeline
-              (see “A note on data completeness” in the README).
-            </p>
-          )}
-          <p style="margin-top:var(--space-3);">
-            <a href="/places/map" class="smallcap-eyebrow" style="color:var(--body-text);text-decoration-thickness:0.5px;">
-              View on the atlas →
-            </a>
-          </p>
-        </header>
-
-        {GROUP_ORDER.map((groupKey) => {
-          const list = groups.get(groupKey);
-          if (!list || list.length === 0) return null;
-          return (
-            <section style="margin-bottom:var(--space-7);">
-              <p class="smallcap-eyebrow" style="color:var(--body-text);margin-bottom:var(--space-3);">{groupKey}</p>
-              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:var(--space-3) var(--space-5);">
-                {list.map((p) => (
-                  <a href={`/places/${p.slug}`} style="text-decoration:none;color:inherit;display:block;padding:var(--space-2) 0;border-bottom:var(--hairline-thin);">
-                    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-2);">
-                      <span style="font-family:var(--font-body);font-size:1.05rem;color:var(--body-text);">{p.name}</span>
-                      <span style="font-family:var(--font-display);font-size:1.2rem;color: var(--text-secondary);">{p.mentions}</span>
-                    </div>
-                    <p class="caption" style="margin-top:4px;color: var(--text-secondary);font-size:0.75rem;">
-                      {KIND_LABEL[p.kind] ?? p.kind}
-                    </p>
-                    {p.role && (
-                      <p style="margin-top:4px;font-size:var(--size-caption);color:var(--mid-gray);line-height:1.4;">
-                        {p.role.length > 160 ? p.role.slice(0, 160) + "…" : p.role}
-                      </p>
-                    )}
-                  </a>
-                ))}
-              </div>
-            </section>
-          );
-        })}
-
-        <hr class="hairline" />
-
-        <section style="margin-top:var(--space-6);margin-bottom:var(--space-4);">
-          <p class="smallcap-eyebrow" style="color:var(--body-text);margin-bottom:var(--space-3);">Alphabetical</p>
-          <nav style="display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-2);margin-bottom:var(--space-4);" aria-label="Jump to letter">
-            {letters.map((l) => (
-              <a href={`#letter-${l}`} class="smallcap-eyebrow"
-                 style="color:var(--body-text);text-decoration:none;padding:2px var(--space-1);">{l}</a>
+      <div class="page" data-directory>
+        <PageHead
+          title="Places"
+          lede={`${linked.length} farms, gardens, museums, shops and towns, each with the episodes that name it.`}
+        />
+        <div class="dir-switch">
+          <Views current="list" kind={kind} />
+          <div class="dir-find" data-directory-find hidden>
+            <label for="find-name">Find a place</label>
+            <input type="search" id="find-name" autocomplete="off" spellcheck={false} />
+            <p class="dir-find__status" role="status"></p>
+          </div>
+        </div>
+        <nav aria-label="Kind of place">
+          <ul class="chips chips--scroll">
+            <li>
+              <a class="chip" href="/places" aria-current={kind ? undefined : "true"}>
+                All <span class="count">{linked.length}</span>
+              </a>
+            </li>
+            {groups.map((g) => (
+              <li>
+                <a class="chip" href={`/places?kind=${g.key}`} aria-current={g.key === kind ? "true" : undefined}>
+                  {g.label} <span class="count">{g.places.length}</span>
+                </a>
+              </li>
             ))}
-          </nav>
-          {letters.map((l) => (
-            <section id={`letter-${l}`} style="margin-bottom:var(--space-3);">
-              <p style="font-family:var(--font-display);font-size:2rem;line-height:1;color: var(--text-secondary);margin-bottom:var(--space-1);">{l}</p>
-              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--space-1) var(--space-4);">
-                {(alpha.get(l) ?? []).map((p) => (
-                  <a href={`/places/${p.slug}`} style="text-decoration:none;color:inherit;padding:2px 0;border-bottom:var(--hairline-thin);display:flex;justify-content:space-between;gap:var(--space-2);">
-                    <span>{p.name}</span>
-                    <span style="color: var(--text-secondary);font-size:0.75rem;">{KIND_LABEL[p.kind] ?? p.kind}</span>
-                  </a>
-                ))}
-              </div>
-            </section>
-          ))}
-        </section>
+          </ul>
+        </nav>
 
-        <p class="caption" style="margin-top:var(--space-7);color: var(--text-secondary);max-width:var(--measure-prose);">
-          Field-trip subjects are extracted from MSL TV segment descriptions on marthastewart.tv.
-          Curated entries include researched context (founding, location, link to Martha); discovered
-          entries show only the segment they appeared in.
+        {shown.map((g, i) => (
+          <details class="fold" open={!!kind || i < 2} id={g.key}>
+            <summary>
+              {g.label} <span class="count">{g.places.length}</span>
+            </summary>
+            <ul class="dir-rows">
+              {g.places.map((p) => (
+                <DirectoryRow entry={p} base="/places" showShows={false} />
+              ))}
+            </ul>
+          </details>
+        ))}
+        {mentioned.length > 0 && (
+          <details class="fold" id="mentioned" open={shown.length === 0}>
+            <summary>
+              Mentioned, no episode linked <span class="count">{mentioned.length}</span>
+            </summary>
+            <p class="block__note">The research connects these places with the shows. Their episodes have not been matched yet.</p>
+            <ul class="dir-rows">
+              {mentioned.map((p) => (
+                <DirectoryRow entry={p} base="/places" />
+              ))}
+            </ul>
+          </details>
+        )}
+        <p class="entry-note entry-note--end">
+          The list leaves out field trips known only by a segment title. <a href="/episodes?q=field+trip">Search the episodes for field trips</a>.
         </p>
       </div>
+      <script src="/static/scripts/directory-filter.js" defer></script>
     </Layout>,
   );
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// /places/map — illustrated atlas of every researched Martha-orbit place.
-// Hand-curated coords in data/places-geo.json. Tiles from MAP_TILE_URL
-// (OpenStreetMap by default) with a sepia/parchment CSS filter applied client-side.
-// ─────────────────────────────────────────────────────────────────────────────
 placesRoute.get("/places/map", async (c) => {
-  // Force every visitor to the latest HTML — Safari was caching the older
-  // bare-less version. Asset URLs already carry ?v=BUILD_ID so once the
-  // fresh HTML arrives the new CSS/JS pulls through too.
-  c.header("Cache-Control", "no-cache, no-store, must-revalidate");
-  c.header("Pragma", "no-cache");
-  c.header("Expires", "0");
-  const places = await sql<PlaceRow[]>`
-    SELECT slug, name, kind, role, mentions
-    FROM mst_entities
-    WHERE entity_type = 'place'
-    ORDER BY mentions DESC, name ASC
-  `;
-
-  const coords = allCoords();
-  // Build the dataset the client will consume.
-  const mapPoints = places
-    .filter((p) => coords[p.slug])
-    .map((p) => ({
-      slug: p.slug,
-      name: p.name,
-      kind: p.kind,
-      role: p.role ? (p.role.length > 200 ? p.role.slice(0, 200) + "…" : p.role) : null,
-      mentions: p.mentions,
-      lat: coords[p.slug]![0],
-      lng: coords[p.slug]![1],
-    }));
-
-  const unmappedCount = places.length - mapPoints.length;
+  const kind = c.req.query("kind");
+  const [directory, lastImport, counts] = await Promise.all([fetchDirectory(), fetchLastImport(), fetchRowCounts()]);
+  const coords = new Map<Place, [number, number]>();
+  for (const [slug, at] of Object.entries(allCoords())) {
+    const place = directory.place(slug);
+    if (place?.listed && !coords.has(place)) coords.set(place, at);
+  }
+  const points = [...coords].map(([p, [lat, lng]]) => ({
+    slug: p.slug,
+    name: p.name,
+    group: p.group,
+    kind: GROUPS.find((g) => g.key === p.group)?.one ?? "Place",
+    role: p.role,
+    count: p.episodes.length,
+    episodes: p.episodes.slice(0, 3).map((e) => ({
+      id: e.id,
+      title: e.title,
+      meta: `${e.showName ?? ""} · ${formatDate(e.airDate, e.airYear, e.airPrecision)}`,
+    })),
+    lat,
+    lng,
+  }));
+  const groups = GROUPS.map((g) => ({ ...g, n: points.filter((p) => p.group === g.key).length })).filter((g) => g.n > 0);
+  const active = groups.some((g) => g.key === kind) ? kind : "all";
 
   return c.html(
     <Layout
-      title="Atlas — Where Martha Went"
-      description={`Every farm, bakery, museum, gallery, garden, and field-trip destination featured on Martha Stewart programming, mapped. ${mapPoints.length} located, ${unmappedCount} yet to be pinned.`}
+      title="Map of places"
+      section="places"
+      styles={["hubs", "places-map"]}
+      description={`A map of ${points.length} farms, gardens, shops, museums and towns connected with Martha Stewart's television shows.`}
       canonical={canonical("/places/map")}
-      jsonLd={[breadcrumbsJsonLd([
-        { name: "Archive", url: canonical("/") },
-        { name: "Places", url: canonical("/places") },
-        { name: "Atlas", url: canonical("/places/map") },
-      ])]}
-      bare
+      jsonLd={[
+        breadcrumbsJsonLd([
+          { name: "Archive", url: canonical("/") },
+          { name: "Places", url: canonical("/places") },
+          { name: "Map", url: canonical("/places/map") },
+        ]),
+      ]}
+      footerMeta={{ lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? 0 }}
       head={
-        <>
-          <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" />
-          <link rel="stylesheet" href="/static/styles/places-map.css" />
-        </>
+        <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" />
       }
     >
-      <div class="atlas atlas--fullscreen">
-        <header class="atlas-bar">
-          <a href="/places" class="atlas-bar__back" aria-label="Back to places">
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <path d="M14 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </a>
-          <span class="atlas-bar__title">Where Martha went</span>
-          <span class="atlas-bar__count">{mapPoints.length}</span>
-        </header>
-
-        <div id="atlas-map" data-tile-url={env.MAP_TILE_URL} data-tile-attribution={env.MAP_TILE_ATTRIBUTION} data-tile-max-zoom={String(env.MAP_TILE_MAX_ZOOM)} role="region" aria-label="Atlas of Martha-orbit places"></div>
-
-        <nav class="atlas-chips" aria-label="Filter by kind">
-          <button type="button" class="atlas-chip atlas-chip--all is-active" data-kind="all">All</button>
-          <button type="button" class="atlas-chip" data-kind="residence">Residences</button>
-          <button type="button" class="atlas-chip" data-kind="business">Businesses</button>
-          <button type="button" class="atlas-chip" data-kind="museum">Museums</button>
-          <button type="button" class="atlas-chip" data-kind="garden">Gardens</button>
-          <button type="button" class="atlas-chip" data-kind="farm">Farms</button>
-          <button type="button" class="atlas-chip" data-kind="historic-house">Historic</button>
-          <button type="button" class="atlas-chip" data-kind="event">Events</button>
-          <button type="button" class="atlas-chip" data-kind="location">Locations</button>
-        </nav>
-
-        <aside id="atlas-sheet" class="atlas-sheet" aria-hidden="true" role="dialog" aria-label="Place details">
-          <button type="button" class="atlas-sheet__close" aria-label="Close">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-          </button>
-          <div id="atlas-sheet-body"></div>
-        </aside>
-
-        {/* Bottom tab bar — mirrors the /m/ SPA so navigation feels the
-            same on every page. "Map" is the active item here. */}
-        <nav class="atlas-tabbar" role="navigation" aria-label="Main navigation">
-          <a class="atlas-tabbar__item" href="/m/" aria-label="Home">
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-              <rect x="13.5" y="1.5" width="2.5" height="5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-              <polyline points="1,11 11,3 21,11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-              <line x1="2" y1="11" x2="20" y2="11" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
-              <rect x="3" y="11" width="16" height="9.5" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
-              <path d="M9.5 20.5V16C9.5 15.2 10 14.8 11 14.8S12.5 15.2 12.5 16V20.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-              <rect x="4.5" y="13" width="3" height="3" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
-              <line x1="6" y1="13" x2="6" y2="16" stroke="currentColor" stroke-width="0.8"/>
-              <line x1="4.5" y1="14.5" x2="7.5" y2="14.5" stroke="currentColor" stroke-width="0.8"/>
-              <rect x="14.5" y="13" width="3" height="3" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
-              <line x1="16" y1="13" x2="16" y2="16" stroke="currentColor" stroke-width="0.8"/>
-              <line x1="14.5" y1="14.5" x2="17.5" y2="14.5" stroke="currentColor" stroke-width="0.8"/>
-            </svg>
-            <span>Home</span>
-          </a>
-          <a class="atlas-tabbar__item" href="/m/guests">
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-              <circle cx="11" cy="8" r="4" stroke="currentColor" stroke-width="1.6"/>
-              <path d="M3 20c0-4.4 3.6-8 8-8s8 3.6 8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-            </svg>
-            <span>Guests</span>
-          </a>
-          <a class="atlas-tabbar__item is-active" href="/places/map" aria-current="page">
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-              <path d="M11 2.5c-3 0-5.5 2.4-5.5 5.5 0 4.2 5.5 11.5 5.5 11.5s5.5-7.3 5.5-11.5C16.5 4.9 14 2.5 11 2.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-              <circle cx="11" cy="8" r="2" stroke="currentColor" stroke-width="1.4"/>
-            </svg>
-            <span>Map</span>
-          </a>
-          <a class="atlas-tabbar__item" href="/m/random" aria-label="Random episode">
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-              <circle cx="11" cy="11" r="9" stroke="currentColor" stroke-width="1.6"/>
-              <circle cx="11" cy="11" r="2" fill="currentColor"/>
-              <circle cx="7" cy="8" r="1.2" fill="currentColor"/>
-              <circle cx="15" cy="8" r="1.2" fill="currentColor"/>
-              <circle cx="7" cy="14" r="1.2" fill="currentColor"/>
-              <circle cx="15" cy="14" r="1.2" fill="currentColor"/>
-            </svg>
-            <span>Random</span>
-          </a>
-          <a class="atlas-tabbar__item" href="/m/about" aria-label="About">
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-              <circle cx="11" cy="11" r="9" stroke="currentColor" stroke-width="1.6"/>
-              <line x1="11" y1="10" x2="11" y2="16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              <circle cx="11" cy="7" r="1.1" fill="currentColor"/>
-            </svg>
-            <span>About</span>
-          </a>
-        </nav>
-
-        <script id="atlas-data" type="application/json" dangerouslySetInnerHTML={{ __html: safeJsonForScriptTag(mapPoints) }}></script>
-        <script src="/static/vendor/leaflet/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
+      <div class="page atlas">
+        <PageHead crumbs={[{ label: "Places", href: "/places" }, { label: "Map" }]} title="Map of places" />
+        <div class="dir-switch">
+          <Views current="map" kind={isGroup(kind) ? kind : undefined} />
+          <div class="chips chips--scroll atlas-chips" role="group" aria-label="Kind of place" hidden>
+            <button type="button" class="chip" data-group="all" aria-pressed={active === "all" ? "true" : "false"}>
+              All <span class="count">{points.length}</span>
+            </button>
+            {groups.map((g) => (
+              <button type="button" class="chip" data-group={g.key} aria-pressed={active === g.key ? "true" : "false"}>
+                {g.label} <span class="count">{g.n}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div class="atlas-frame">
+          <div
+            id="atlas-map"
+            role="region"
+            aria-label="Map"
+            data-tile-url={env.MAP_TILE_URL}
+            data-tile-attribution={env.MAP_TILE_ATTRIBUTION}
+            data-tile-max-zoom={String(env.MAP_TILE_MAX_ZOOM)}
+          >
+            <noscript>
+              <p>
+                The map needs JavaScript. The same places are in the <a href="/places">list</a>.
+              </p>
+            </noscript>
+          </div>
+          <section id="atlas-panel" class="atlas-panel" aria-live="polite" aria-label="Chosen place">
+            <p>
+              Choose a pin to see the place and its episodes. {points.length} places have a known location; the{" "}
+              <a href="/places">list</a> has them all.
+            </p>
+          </section>
+        </div>
+        <script id="atlas-data" type="application/json" dangerouslySetInnerHTML={{ __html: safeJsonForScriptTag(points) }}></script>
+        <script src="/static/vendor/leaflet/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" defer></script>
         <script src="/static/scripts/places-map.js" defer></script>
       </div>
     </Layout>,
@@ -337,119 +227,88 @@ placesRoute.get("/places/map", async (c) => {
 
 placesRoute.get("/places/:slug", async (c) => {
   const slug = c.req.param("slug");
-  const rows = await sql<PlaceRow[]>`
-    SELECT slug, name, kind, role, mentions
-    FROM mst_entities
-    WHERE entity_type = 'place' AND slug = ${slug}
-    LIMIT 1
-  `;
-  if (!rows.length) return c.notFound();
-  const place = rows[0]!;
-  const wikiLinks = wikiLinksFor(place.slug, "place");
+  const [directory, lastImport, counts] = await Promise.all([fetchDirectory(), fetchLastImport(), fetchRowCounts()]);
+  const place = directory.place(slug);
+  if (!place) return c.notFound();
+  if (place.slug !== slug) return c.redirect(`/places/${place.slug}`, 301);
 
-  const [connections, eps] = await Promise.all([
-    fetchConnections(slug, 10),
-    sql<Array<{
-      id: string;
-      title: string;
-      season: number | null;
-      air_year: number | null;
-      photo_url: string | null;
-      context: string | null;
-    }>>`
-      SELECT e.id, e.title, e.season, e.air_year, e.photo_url, mee.context
-      FROM mst_episode_entities mee
-      JOIN episodes e ON e.id = mee.episode_id
-      WHERE mee.entity_slug = ${slug}
-      ORDER BY COALESCE(e.air_date, make_date(COALESCE(e.air_year, 1993), COALESCE(e.air_month, 1), 1)) ASC NULLS LAST, e.season ASC, e.title ASC
-    `,
-  ]);
+  const listed = directory.places.filter((p) => p.listed);
+  const at = listed.indexOf(place);
+  const n = place.episodes.length;
+  const when = span(place.episodes);
+  const group = GROUPS.find((g) => g.key === place.group);
 
   return c.html(
     <Layout
       title={place.name}
-      description={place.role ?? `${place.name} was featured on Martha Stewart Living Television.`}
-      canonical={canonical(`/places/${slug}`)}
-      jsonLd={[breadcrumbsJsonLd([
-        { name: "Archive", url: canonical("/") },
-        { name: "Places", url: canonical("/places") },
-        { name: place.name, url: canonical(`/places/${slug}`) },
-      ])]}
+      section="places"
+      styles={["hubs"]}
+      description={[
+        place.role ? `${place.name}: ${place.role.replace(/…$/, "")}.` : `${place.name}.`,
+        n ? `${episodesText(n)} in the archive${when ? `, ${when}` : ""}.` : "No episode is linked yet.",
+      ].join(" ")}
+      canonical={canonical(`/places/${place.slug}`)}
+      noindex={!place.listed}
+      jsonLd={[
+        breadcrumbsJsonLd([
+          { name: "Archive", url: canonical("/") },
+          { name: "Places", url: canonical("/places") },
+          { name: place.name, url: canonical(`/places/${place.slug}`) },
+        ]),
+      ]}
+      footerMeta={{ lastImport: lastImport?.finishedAt?.toISOString(), episodeCount: counts.episodes_titled ?? 0 }}
     >
-      <div class="page" style="padding-top:var(--space-5);padding-bottom:var(--space-8);">
-        <p class="smallcap-eyebrow" style="margin-bottom:var(--space-2);">
-          <a href="/places" style="color:var(--body-text);">Places</a>
+      <div class="page">
+        <PageHead
+          crumbs={[
+            { label: "Places", href: "/places" },
+            ...(group && place.listed ? [{ label: group.label, href: `/places?kind=${group.key}` }] : []),
+            { label: place.name },
+          ]}
+          title={place.name}
+          meta={place.bio ? undefined : (place.role ?? group?.one ?? "Field trip segment")}
+        />
+        <p class="entry-facts">
+          {n > 0 ? (
+            <>
+              {episodesText(n)}
+              {when && `, ${when}`}, on <ShowLinks shows={place.shows} />
+            </>
+          ) : (
+            "No episode linked yet"
+          )}
         </p>
-        <h1 class="display" style="margin-bottom:var(--space-2);">{place.name}</h1>
-        <p class="caption" style="color: var(--text-secondary);margin-bottom:var(--space-3);">
-          {KIND_LABEL[place.kind] ?? place.kind} · {place.mentions} appearance{place.mentions === 1 ? "" : "s"}
-        </p>
-        {place.role && (
-          <p class="lede" style="max-width:var(--measure-prose);margin-bottom:var(--space-5);">{place.role}</p>
-        )}
-        {wikiLinks.length > 0 && (
-          <p class="caption" style="font-style:italic;color: var(--text-secondary);max-width:var(--measure-prose);margin-top:calc(-1 * var(--space-3));margin-bottom:var(--space-5);">
-            Main article on the research wiki:{" "}
-            {wikiLinks.map((l, i) => (
+        {place.bio && <p class="entry-bio">{place.bio}</p>}
+        {n > 0 ? (
+          <Appearances episodes={place.episodes} title="Episodes" />
+        ) : (
+          <section class="block">
+            {place.derivedFrom ? (
               <>
-                {i > 0 && " · "}
-                <a href={l.href} target="_blank" rel="noopener" style="color:var(--body-text);text-decoration-thickness:0.5px;">{l.label}</a>
+                <p>The episode listings do not name {place.name}.</p>
+                <p class="button-row">
+                  <a class="button" href={`/people/${place.derivedFrom.slug}`}>
+                    See episodes with {place.derivedFrom.name}
+                  </a>
+                </p>
               </>
-            ))}
-          </p>
-        )}
-
-        <hr class="hairline" style="margin-bottom:var(--space-5);" />
-
-        {connections.length > 0 && (
-          <section style="margin-bottom:var(--space-6);">
-            <p class="smallcap-eyebrow" style="margin-bottom:var(--space-3);">Often featured alongside</p>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--space-2) var(--space-4);">
-              {connections.map((c) => (
-                <a href={`/${c.entity_type === "person" ? "people" : "places"}/${c.slug}`}
-                   style="text-decoration:none;color:inherit;display:block;padding:var(--space-1) 0;border-bottom:var(--hairline-thin);">
-                  <div style="display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-2);">
-                    <span style="font-family:var(--font-body);">{c.name}</span>
-                    <span style="font-family:var(--font-display);color: var(--text-secondary);font-size:1.05rem;">{c.shared}</span>
-                  </div>
-                  <p class="caption" style="margin-top:2px;color: var(--text-secondary);font-size:0.72rem;text-transform:uppercase;letter-spacing:0.08em;">
-                    {c.entity_type === "person" ? c.kind : `${c.kind} · place`}
-                  </p>
-                </a>
-              ))}
-            </div>
+            ) : (
+              <>
+                <p>The research connects {place.name} with the shows, but no episode has been matched yet.</p>
+                <p class="button-row">
+                  <a class="button" href={`/episodes?q=${encodeURIComponent(place.name)}`}>
+                    Search the episodes for this name
+                  </a>
+                </p>
+              </>
+            )}
           </section>
         )}
-
-        <p class="smallcap-eyebrow" style="margin-bottom:var(--space-3);">Featured in</p>
-        {eps.length === 0 && (
-          <p class="caption" style="color: var(--text-secondary);font-style:italic;max-width:var(--measure-prose);">
-            Documented as a Martha-orbit location in the research notes above; matching it to a specific
-            MSL TV episode is open work. The vhx segment descriptions don't name it directly.
-          </p>
-        )}
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--space-4);">
-          {eps.map((e) => (
-            <a href={`/episodes/${e.id}`} style="text-decoration:none;color:inherit;display:block;">
-              {e.photo_url ? (
-                <div style="aspect-ratio:16/9;overflow:hidden;background:var(--bedford-gray);">
-                  <img src={e.photo_url} alt={e.title} loading="lazy" style="width:100%;height:100%;object-fit:cover;" />
-                </div>
-              ) : (
-                <div style="aspect-ratio:16/9;background:var(--eggshell);" aria-hidden="true" />
-              )}
-              <p style="margin-top:var(--space-1);font-family:var(--font-body);">{e.title}</p>
-              <p class="caption" style="color: var(--text-secondary);font-size:var(--size-caption);">
-                Season {e.season ?? "—"} · {e.air_year ?? "—"}
-              </p>
-              {e.context && (
-                <p class="caption" style="font-style:italic;color: var(--text-secondary);font-size:0.75rem;margin-top:2px;">
-                  {e.context.length > 90 ? e.context.slice(0, 90) + "…" : e.context}
-                </p>
-              )}
-            </a>
-          ))}
-        </div>
+        <SharedList items={directory.peopleWith(place)} base="/people" title="People in the same episodes" />
+        <SharedList items={directory.placesWith(place)} base="/places" title="Other places in the same episodes" />
+        <Neighbours previous={at < 0 ? undefined : listed[at - 1]} next={at < 0 ? undefined : listed[at + 1]} base="/places">
+          <a href="/places">All places</a>
+        </Neighbours>
       </div>
     </Layout>,
   );

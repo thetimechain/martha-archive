@@ -1,0 +1,19 @@
+# One directory of people: guests and researched names together, filtered in place.
+goto /guests
+expect url /people
+expect count .dir-cards>li 8
+expect no-overflow
+type css:#find-name "pepin"
+expect count ".dir-row:not([hidden])" 1
+expect text 1 match
+tap css:.dir-row:not([hidden])>a
+expect url /people/jacques-pepin
+goto /people/jacques-p-pin
+expect url /people/jacques-pepin
+goto /people/marc-morrone
+expect count .ep-card 12
+expect visible css:.more>summary
+expect text Also appeared with
+expect no-overflow
+goto /people/nobody-by-this-name
+expect status 404
