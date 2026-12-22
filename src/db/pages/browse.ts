@@ -52,16 +52,11 @@ function keepFresh<T>(load: () => Promise<T>, ttlMs: number) {
       });
     return pending;
   };
-  const get = (): Promise<T> => {
+  return (): Promise<T> => {
     if (!kept) return refresh();
     if (Date.now() - kept.at > ttlMs) refresh().catch(() => {});
     return Promise.resolve(kept.value);
   };
-  const peek = (): T | null => {
-    if (!kept) refresh().catch(() => {});
-    return kept?.value ?? null;
-  };
-  return { get, peek };
 }
 
 // ─── The index ───
@@ -70,6 +65,12 @@ export type IndexedEpisode = {
   id: string;
   showSlug: string;
   year: number | null;
+  season: number | null;
+  number: number | null;
+  /** Known only from a video on marthastewart.tv, so its number is a program number. */
+  fromVideo: boolean;
+  /** Has a program number where a title should be. */
+  numberOnly: boolean;
   card: EpisodeCardData;
   guests: string[];
   tagText: string;
@@ -86,6 +87,8 @@ export type Browse = {
   /** Everyone and everywhere with an entry of their own; these are not subjects. */
   names: Set<string>;
   showNames: Map<string, string>;
+  /** Each show's episodes, first to last. */
+  order: Map<string, IndexedEpisode[]>;
 };
 
 const LISTED_FROM = 8;
@@ -101,8 +104,8 @@ type EpisodeColumns = {
   air_precision: string | null;
   photo_url: string | null;
   grade: string | null;
-  rundown: string | null;
 };
+type IndexRow = EpisodeColumns & { season: number | null; episode_number: number | null; from_video: boolean; rundown: string | null };
 
 /** Compared as whole words, with a mark between fields so that no phrase runs across two of them. */
 const field = (parts: string[]) => ` ${parts.join(" | ")} `;
@@ -110,8 +113,8 @@ const has = (text: string, term: string) => text.includes(` ${term} `);
 
 async function load(): Promise<Browse> {
   const [rows, tags, names, guests] = await Promise.all([
-    sql<EpisodeColumns[]>`
-      SELECT e.id, e.title, e.show_slug, s.name AS show_name, e.air_date::text AS air_date, e.air_year, e.air_precision, e.photo_url, e.grade,
+    sql<IndexRow[]>`
+      SELECT e.id, e.title, e.show_slug, e.season, e.episode_number, e.provenance <> 'seed' AS from_video, s.name AS show_name, e.air_date::text AS air_date, e.air_year, e.air_precision, e.photo_url, e.grade,
         CASE WHEN ${sql.unsafe(MAY_SHOW_RUNDOWN_SQL)} THEN r.description END AS rundown
       FROM episodes e
       LEFT JOIN shows s ON s.slug = e.show_slug
@@ -143,6 +146,10 @@ async function load(): Promise<Browse> {
       id: e.id,
       showSlug: e.show_slug,
       year: e.air_year,
+      season: e.season,
+      number: e.episode_number,
+      fromVideo: e.from_video,
+      numberOnly: isNumberOnly(e.title),
       card: { ...toCard(e, isNumberOnly(e.title) && lines.length ? lines.slice(0, 3).join("; ") : null), title: plainTitle(e.title) },
       guests: guestsOf.get(e.id) ?? [],
       tagText: field(own),
@@ -182,7 +189,28 @@ async function load(): Promise<Browse> {
       const slug = subjectSlug(word);
       for (const s of [slug, slug.replace(/s$/, ""), `${slug}s`]) if (!bySlug.has(s) && !aliases.has(s)) aliases.set(s, t.slug);
     }
-  return { episodes, topics, bySlug, aliases, names: named, showNames: new Map(rows.map((r) => [r.show_slug, r.show_name ?? r.show_slug])) };
+  return { episodes, topics, bySlug, aliases, names: named, showNames: new Map(rows.map((r) => [r.show_slug, r.show_name ?? r.show_slug])), order: broadcastOrder(episodes) };
+}
+
+const dayOf = (e: IndexedEpisode) => (e.card.airPrecision === "day" ? (e.card.airDate ?? null) : null);
+
+/** By season, then by date where every episode of the season has one, otherwise by number. Undated videos close their season. */
+function broadcastOrder(episodes: IndexedEpisode[]): Map<string, IndexedEpisode[]> {
+  const undated = new Set(episodes.filter((e) => !e.fromVideo && !dayOf(e)).map((e) => `${e.showSlug} ${e.season}`));
+  const order = new Map<string, IndexedEpisode[]>();
+  for (const e of episodes) order.set(e.showSlug, [...(order.get(e.showSlug) ?? []), e]);
+  const compare = (a: IndexedEpisode, b: IndexedEpisode) => {
+    const seasons = (a.season ?? 0) - (b.season ?? 0);
+    if (seasons) return seasons;
+    if (a.season === null) return (a.card.airDate ?? String(a.year)).localeCompare(b.card.airDate ?? String(b.year)) || a.id.localeCompare(b.id);
+    const byDate = !undated.has(`${a.showSlug} ${a.season}`);
+    const [x, y] = [dayOf(a), dayOf(b)];
+    if (byDate && !x !== !y) return x ? -1 : 1;
+    if (!byDate && a.fromVideo !== b.fromVideo) return a.fromVideo ? 1 : -1;
+    return (byDate && x && y ? x.localeCompare(y) : 0) || (a.number ?? 0) - (b.number ?? 0) || a.id.localeCompare(b.id);
+  };
+  for (const list of order.values()) list.sort(compare);
+  return order;
 }
 
 function find(s: Subject, episodes: IndexedEpisode[]): IndexedEpisode[] {
@@ -197,10 +225,7 @@ function find(s: Subject, episodes: IndexedEpisode[]): IndexedEpisode[] {
   });
 }
 
-const browse = keepFresh(load, TTL);
-export const fetchBrowse = browse.get;
-/** The index if it is in memory. Starts loading it otherwise, without keeping the caller waiting. */
-export const peekBrowse = browse.peek;
+export const fetchBrowse = keepFresh(load, TTL);
 
 export async function fetchTopicSlugs(): Promise<string[]> {
   return (await fetchBrowse()).topics.map((t) => t.slug);
@@ -365,7 +390,7 @@ const COLLECTION_NAME: Record<string, string> = {
 // The player's own shelves, not playlists.
 const NOT_COLLECTIONS = ["continue-watching", "my-list", "carousel"];
 
-export type Collection = { slug: string; name: string; items: number; cover: string | null; season: number | null };
+export type Collection = { slug: string; name: string; items: number; videos: Set<number>; cover: string | null; season: number | null };
 
 const straight = (name: string) => name.replace(/'/g, "’").replace(/"([^"]*)"/g, "“$1”").replace(/!:/g, ":").replace(/!/g, "");
 
@@ -375,7 +400,10 @@ export function mergedCollection(slug: string): string | null {
 
 const members = (slug: string) => sql.array([slug, ...(MERGED[slug] ?? [])]);
 
-export async function fetchCollections(): Promise<Collection[]> {
+/** The playlists a reader can open, each with the videos it holds. */
+export const fetchCollections = keepFresh(loadCollections, TTL);
+
+async function loadCollections(): Promise<Collection[]> {
   const [rows, items] = await Promise.all([
     sql<{ slug: string; name: string; cover: string | null }[]>`
       SELECT slug, name, thumbnail_url AS cover FROM mst_collections ORDER BY sort_order, slug`,
@@ -393,10 +421,12 @@ export async function fetchCollections(): Promise<Collection[]> {
     .map((r) => {
       const slugs = [r.slug, ...(MERGED[r.slug] ?? [])];
       const season = /^Martha Stewart Living Season (\d+)$/.exec(r.name);
+      const held = new Set(slugs.flatMap((s) => videos.get(s) ?? []));
       return {
         slug: r.slug,
         name: COLLECTION_NAME[r.slug] ?? straight(r.name),
-        items: new Set(slugs.flatMap((s) => videos.get(s) ?? [])).size,
+        items: held.size,
+        videos: held,
         cover: slugs.map(cover).find(Boolean) ?? null,
         season: season ? Number(season[1]) : null,
       };
