@@ -1,7 +1,7 @@
 # What is not known is said plainly.
 goto /shows/martha-stewart-show
 expect no-text 101%
-expect text entries each stand for a weekday broadcast whose title has not been found
+expect text 109 episodes with a title of 1,216 on record
 expect text inferred from the season’s calendar
 goto /episodes/mss-s01e003
 expect title Untitled broadcast

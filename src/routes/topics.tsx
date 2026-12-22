@@ -150,11 +150,11 @@ topicsRoute.get("/topics/:slug", async (c) => {
   const span = spanOf(found);
   const where = show ? `of ${show.name}` : shows.length > 1 ? `from ${shows.length} shows` : `of ${shows[0]?.name}`;
   const count = `${plural(found.length, "episode")} ${where}${span ? `, ${span}` : ""}`;
-  const description = `${topic.h1}: ${count}. ${topic.intro ?? "Each links to its air date, guests, segments and video where one exists."}`;
+  const description = `${topic.h1}${page > 1 ? `, page ${page} of ${last}` : ""}: ${count}. ${topic.intro ?? "Each links to its air date, guests, segments and video where one exists."}`;
 
   return c.html(
     <Layout
-      title={[topic.h1, show?.name, page > 1 ? `page ${page}` : null].filter(Boolean).join(", ")}
+      title={[browse.names.has(topic.label.toLowerCase()) ? `Episodes with ${topic.h1}` : topic.h1, show?.name, page > 1 ? `page ${page}` : null].filter(Boolean).join(", ")}
       section="topics"
       styles={["archive", "browse"]}
       description={description}

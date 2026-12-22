@@ -23,7 +23,9 @@ export type CalendarYear = {
   days: Map<string, EpisodeCardData[]>;
   /** Days that hold only untitled broadcasts placed by the season calendar. */
   untitled: Set<string>;
-  /** Titled episodes where only the month or the year is on record. */
+  /** Known to the month but not the day, by month number. */
+  monthOnly: Map<number, EpisodeCardData[]>;
+  /** Known only to the year. */
   undated: EpisodeCardData[];
   shows: { slug: string; name: string; episodes: number }[];
 };
@@ -33,8 +35,14 @@ export async function fetchYear(year: number): Promise<CalendarYear> {
     SELECT id, title, show_slug, show_name, air_date::text AS air_date, air_year, air_precision, photo_url, grade, is_placeholder
     FROM episodes WHERE air_year = ${year}
     ORDER BY air_date NULLS LAST, season, episode_number, id`;
+  return arrangeYear(rows);
+}
+
+/** Sorts a year's rows by how closely each is dated. The 1st that stands in for an unknown day is never read as a day. */
+export function arrangeYear(rows: Iterable<any>): CalendarYear {
   const days = new Map<string, EpisodeCardData[]>();
   const untitled = new Set<string>();
+  const monthOnly = new Map<number, EpisodeCardData[]>();
   const undated: EpisodeCardData[] = [];
   const shows = new Map<string, { slug: string; name: string; episodes: number }>();
   for (const r of rows) {
@@ -45,13 +53,16 @@ export async function fetchYear(year: number): Promise<CalendarYear> {
     }
     const episode = card(r);
     if (dated) days.set(r.air_date, [...(days.get(r.air_date) ?? []), episode]);
-    else undated.push(episode);
+    else if (r.air_precision === "month" && r.air_date) {
+      const month = Number(r.air_date.slice(5, 7));
+      monthOnly.set(month, [...(monthOnly.get(month) ?? []), episode]);
+    } else undated.push(episode);
     const show = shows.get(r.show_slug) ?? { slug: r.show_slug, name: r.show_name ?? r.show_slug, episodes: 0 };
     show.episodes++;
     shows.set(r.show_slug, show);
   }
   for (const iso of days.keys()) untitled.delete(iso);
-  return { days, untitled, undated, shows: [...shows.values()].sort((a, b) => b.episodes - a.episodes) };
+  return { days, untitled, monthOnly, undated, shows: [...shows.values()].sort((a, b) => b.episodes - a.episodes) };
 }
 
 export type OnThisDay = { episodes: EpisodeCardData[]; untitledYears: number[] };

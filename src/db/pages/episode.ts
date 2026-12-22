@@ -42,6 +42,8 @@ export type EpisodePage = {
   ep: Row;
   title: string;
   numberOnly: boolean;
+  /** Another episode of the show has the same title. */
+  sharedTitle: boolean;
   synopsis: string | null;
   segments: Segment[];
   /** The list repeats the title, because nothing fuller is on record. */
@@ -156,6 +158,7 @@ export async function fetchEpisodePage(id: string): Promise<EpisodePage | null> 
     ep,
     title: plainTitle(ep.title),
     numberOnly: isNumberOnly(ep.title),
+    sharedTitle: (browse.order.get(ep.show_slug) ?? []).some((e) => e.id !== ep.id && e.card.title === plainTitle(ep.title)),
     synopsis: own,
     segments,
     segmentsFromTitle: fromTitle.length > 0,

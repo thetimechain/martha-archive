@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
 import { fetchCoverage, type Coverage } from "../db/pages/info.js";
+import { tally } from "../db/pages/browse.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
 import { GRADE_LABEL, GRADES, gradeText } from "../lib/honesty.js";
 import { breadcrumbsJsonLd, canonical } from "../lib/seo.js";
@@ -14,9 +15,10 @@ const some = (count: number, one: string, many: string) => `${n(count)} ${count 
 /** What is missing from one show, in a sentence or two, from the counts alone. */
 function missing(s: Coverage): string {
   const parts = [
-    s.untitled ? `${some(s.untitled, "broadcast has", "broadcasts have")} no known title, and ${s.untitled === 1 ? "its date is" : "their dates are"} inferred.` : "",
+    s.untitled || s.numbered ? `${tally({ ...s, entries: s.titled + s.untitled })}.` : "",
+    s.untitled ? `The other ${some(s.untitled, "is a broadcast", "are broadcasts")} with an inferred date.` : "",
     s.known ? `About ${some(s.known - s.titled - s.untitled, "episode has", "episodes have")} not been found.` : "",
-    s.numbered ? `${some(s.numbered, "episode is", "episodes are")} known only by program number.` : "",
+    s.numbered ? `The other ${some(s.numbered, "is", "are")} known only by program number.` : "",
     s.inferredDates ? `${some(s.inferredDates, "date is", "dates are")} inferred from the program code.` : "",
     s.noDay ? `${some(s.noDay, "episode has", "episodes have")} a month or a year but no broadcast day.` : "",
   ].filter(Boolean);

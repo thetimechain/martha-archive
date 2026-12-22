@@ -141,6 +141,10 @@ summary:focus-visible { outline: 2px solid var(--terracotta); outline-offset: 3p
 .cal-month .is-titled a:hover { outline: 2px solid var(--body-text); }
 .cal-month a[data-count]::after { content: attr(data-count) / ""; position: absolute; top: 2px; right: 3px; font-size: 0.875rem; line-height: 1.1; }
 .cal-month .is-inferred > span { border: 1px solid var(--putty); }
+.cal-noday { margin-top: var(--space-1); font-size: 0.9375rem; }
+.cal-noday p { margin: 0; color: var(--text-secondary); }
+.cal-noday ul { list-style: none; margin: 0; padding: 0; }
+.cal-noday a { display: flex; align-items: center; min-height: 44px; }
 .cal-titles { margin-top: 0.25rem; font-size: 0.9375rem; }
 .cal-titles ol { list-style: none; margin: 0; padding: 0; }
 .cal-titles li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); padding: 0.4rem 0; border-top: var(--hairline); line-height: 1.45; }

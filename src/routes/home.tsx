@@ -3,7 +3,8 @@ import type { FC } from "hono/jsx";
 import { Layout } from "../views/components/Layout.js";
 import { SearchForm } from "../views/components/Header.js";
 import { EpisodeRow, formatDate, toCard } from "../views/components/EpisodeCard.js";
-import { fetchLastImport, fetchShowCoverage, fetchShows } from "../db/queries.js";
+import { fetchLastImport } from "../db/queries.js";
+import { fetchShowSummaries, plural, showYears, tally } from "../db/pages/browse.js";
 import {
   fetchHomeCounts,
   fetchHomeEpisode,
@@ -23,7 +24,6 @@ const LIVING_EPISODES = ["martha-stewart-living-s02e04", "martha-stewart-living-
 const OPENING_TOPICS = ["christmas-episodes", "gardening-episodes", "cookies", "bread-recipes", "italian-cooking"];
 
 const n = (x: number) => x.toLocaleString("en-US");
-const plural = (x: number, one: string) => `${n(x)} ${x === 1 ? one : `${one}s`}`;
 
 function today() {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "numeric", day: "numeric" }).formatToParts(new Date());
@@ -53,14 +53,13 @@ const Names: FC<{ names: HomeName[]; base: string }> = ({ names, base }) => (
 
 homeRoute.get("/", async (c) => {
   const date = today();
-  const [counts, onThisDate, lead, roses, garden, shows, coverage, topics, people, places, lastImport] = await Promise.all([
+  const [counts, onThisDate, lead, roses, garden, shows, topics, people, places, lastImport] = await Promise.all([
     fetchHomeCounts(),
     fetchOnThisDate(date.month, date.day),
     fetchOpeningEpisode(date.month, date.day, date.year),
     fetchHomeEpisode(LIVING_EPISODES[0]),
     fetchHomeEpisode(LIVING_EPISODES[1]),
-    fetchShows(),
-    fetchShowCoverage(),
+    fetchShowSummaries(),
     fetchHomeTopics(12, OPENING_TOPICS),
     fetchTopPeople(8),
     fetchTopPlaces(8),
@@ -70,9 +69,7 @@ homeRoute.get("/", async (c) => {
   const anniversary = onThisDate.some((e) => e.id === lead?.id);
   const others = onThisDate.filter((e) => e.id !== lead?.id).slice(0, 4);
   const living = roses?.id === lead?.id ? garden : roses;
-  const byEpisodes = shows
-    .map((s) => ({ ...s, titled: coverage.get(s.slug)?.titled ?? 0 }))
-    .sort((a, b) => b.titled - a.titled);
+  const byEpisodes = [...shows].sort((a, b) => b.entries - b.untitled - (a.entries - a.untitled));
   const summary = `${n(counts.titled)} episodes from ${counts.shows} shows, ${counts.first} to ${counts.last}`;
 
   return c.html(
@@ -145,8 +142,8 @@ homeRoute.get("/", async (c) => {
                     {photo && <img src={photo} alt="" width={640} height={360} loading="lazy" decoding="async" />}
                     <span class="home-shows__text">
                       <span class="home-shows__name">{s.name}</span>
-                      <span class="home-shows__meta">{s.yearsLabel}</span>
-                      <span class="home-shows__meta">{plural(s.titled, "episode")}</span>
+                      <span class="home-shows__meta">{showYears(s)}</span>
+                      <span class="home-shows__meta">{tally(s)}</span>
                     </span>
                   </a>
                 </li>

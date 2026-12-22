@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { episodeNote, isTentative, letterOf, matchKey, nameSlug, namedIn, plainBio, segmentName, sentences, shortRole, sortKey } from "../../src/db/pages/directory-text.js";
+import { episodeNote, playlistNote, isTentative, letterOf, matchKey, nameSlug, plainBio, segmentName, sentences, shortRole, sortKey } from "../../src/db/pages/directory-text.js";
 
 describe("names", () => {
   it("matches spellings that differ only in accents, marks and case", () => {
@@ -42,6 +42,15 @@ describe("episode notes", () => {
   });
   it("prints no production code", () => {
     expect(episodeNote("MSL Season 9 Episode 051V", "Iguanas", "Marc Morrone")).toBeNull();
-    expect(namedIn("Pet Keeper Marc Morrone", "Marc Morrone")).toBe(true);
+  });
+});
+
+describe("playlist credits", () => {
+  it("name the pet segment, or else the playlist", () => {
+    const list = "Petkeeping with Marc Morrone";
+    expect(playlistNote(list, "- Edamame\r\n- Bird Breed - Cockatiels 101")).toBe("Listed as “Bird Breed - Cockatiels 101”");
+    expect(playlistNote(list, "- Copper Bird Feeder\n- Making Pet Food Mats\n- Pet Travel GT")).toBe(`Listed under ${list}`);
+    expect(playlistNote(list, null)).toBe(`Listed under ${list}`);
+    expect(playlistNote("Family Favorite Recipes", "- Pet Myths")).toBe("Listed under Family Favorite Recipes");
   });
 });

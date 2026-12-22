@@ -10,7 +10,7 @@ expect no-text Titled episodes
 goto /gaps
 expect text of them known only by program number
 expect text Date inferred
-expect text broadcasts have no known title
+expect text 109 episodes with a title of 1,216 on record
 expect count .info-table>tbody>tr 12
 expect no-overflow
 goto /about/shorthand

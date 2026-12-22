@@ -11,8 +11,9 @@ expect url /people/jacques-pepin
 goto /people/jacques-p-pin
 expect url /people/jacques-pepin
 goto /people/marc-morrone
-expect count .ep-card 12
-expect visible css:.more>summary
+expect count .ep-card >=8
+expect text because marthastewart.tv files their videos under Petkeeping with Marc Morrone
+expect text Listed under Petkeeping with Marc Morrone
 expect text Named in the same episodes
 expect no-overflow
 goto /people/nobody-by-this-name

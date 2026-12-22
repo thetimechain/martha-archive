@@ -244,9 +244,22 @@ function matchLead(text: string, name: string): number {
 
 const NOT_A_NOTE = /^(also )?(appear(ed|s) (on|in) (the|this) episode|co-host|unknown)$/i;
 
-/** True when a title carries the surname: the reader can see why the episode is listed. */
-export function namedIn(title: string, name: string): boolean {
-  return ` ${matchKey(title)} `.includes(` ${matchKey(name).split(" ").at(-1)} `);
+const PET_SEGMENT = /^(ask marc|petkeeping|marc['’]s)\b|\bbreeds?\b|\bpets?\b|\b(cats?|dogs?|animals) 101\b/i;
+const PET_CRAFT = /\b(bowls?|food|mats?|screen|project|bed|shortbreads?|memorabilia|painting|GT|COW)\b/i;
+
+/** The segment of a petkeeping episode that is about animals and not a craft for them, or null when the rundown has none. */
+export function petSegment(rundown: string | null | undefined): string | null {
+  const line = (rundown ?? "")
+    .split(/[\r\n]+/)
+    .map((l) => l.replace(/^[-–+•\s]+/, "").trim())
+    .find((l) => PET_SEGMENT.test(l) && !PET_CRAFT.test(l));
+  return line ?? null;
+}
+
+/** For a credit that rests on a playlist named for the person: the segment when there is one, and otherwise the playlist. */
+export function playlistNote(playlist: string, rundown: string | null): string {
+  const segment = /^petkeeping\b/i.test(playlist) ? petSegment(rundown) : null;
+  return segment ? `Listed as “${segment}”` : `Listed under ${playlist}`;
 }
 
 /** How the record credits this entry in one episode: as a listed guest, or in the words of a segment. */

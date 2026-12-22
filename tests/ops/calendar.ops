@@ -22,3 +22,7 @@ expect unique-ids
 goto /calendar/2002
 expect count ".is-guess a[href^='/episodes/'][aria-label$='date inferred']" >=40
 expect text is inferred from its program code
+# A date known only to the month is listed under its month and on no day.
+goto /calendar/2003
+expect text Day not recorded
+expect count ".cal-noday a[href^='/episodes/']" >=1

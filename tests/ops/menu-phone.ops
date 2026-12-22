@@ -1,0 +1,14 @@
+# @mobile
+# Opening the menu leaves its button where it was, and season links open at the first episode.
+goto /shows/martha-bakes
+tap css:.site-nav--menu>summary
+expect visible "link:Calendar"
+expect no-overflow
+press Escape
+goto /shows/martha-bakes
+tap css:.season__link
+expect url sort=date-asc
+# One length for each page.
+goto /episodes/msl-s07e122
+expect text -minute video
+expect no-text Runtime

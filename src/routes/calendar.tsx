@@ -179,8 +179,8 @@ const YearNav: FC<{ years: YearCount[]; current: number }> = ({ years, current }
 
 const FIRST_UNDATED = 9;
 
-const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> = ({ year, view, heading: H }) => {
-  const { days, untitled, undated, shows } = view;
+export const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> = ({ year, view, heading: H }) => {
+  const { days, untitled, monthOnly, undated, shows } = view;
   const months = MONTH_NAMES.map((name, i) => {
     const prefix = `${year}-${String(i + 1).padStart(2, "0")}`;
     const titled = [...days].filter(([iso]) => iso.startsWith(prefix));
@@ -190,16 +190,18 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
       titled,
       episodes: titled.reduce((n, [, eps]) => n + eps.length, 0),
       untitled: [...untitled].filter((iso) => iso.startsWith(prefix)).length,
+      noDay: monthOnly.get(i + 1) ?? [],
     };
   });
-  const full = months.filter((m) => m.episodes || m.untitled);
-  const empty = months.filter((m) => !m.episodes && !m.untitled);
+  const full = months.filter((m) => m.episodes || m.untitled || m.noDay.length);
+  const empty = months.filter((m) => !m.episodes && !m.untitled && !m.noDay.length);
   const placed = [...days.values()].flat();
   const guessed = placed.filter((e) => e.inferred).length;
   const summary = [
     placed.length > guessed ? `${episodesText(placed.length - guessed)} with a known broadcast day` : "",
     guessed ? `${guessed} with an inferred day` : "",
-    undated.length ? `${undated.length.toLocaleString("en-US")} without a known day` : "",
+    monthOnly.size ? `${[...monthOnly.values()].flat().length} with only the month on record` : "",
+    undated.length ? `${undated.length.toLocaleString("en-US")} with only the year on record` : "",
     untitled.size ? `${untitled.size} ${untitled.size === 1 ? "broadcast" : "broadcasts"} without a title` : "",
   ].filter(Boolean);
 
@@ -239,7 +241,7 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
         {full.map((m) => (
           <section class="cal-month">
             <H>{m.name}</H>
-            <Month year={year} month={m.month} name={m.name} view={view} />
+            {(m.episodes > 0 || m.untitled > 0) && <Month year={year} month={m.month} name={m.name} view={view} />}
             {m.episodes > 0 && (
               <details class="more cal-titles">
                 <summary>{episodesText(m.episodes)}</summary>
@@ -255,17 +257,29 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
                 </ol>
               </details>
             )}
+            {m.noDay.length > 0 && (
+              <div class="cal-noday">
+                <p>Day not recorded</p>
+                <ul>
+                  {m.noDay.map((e) => (
+                    <li>
+                      <a href={`/episodes/${e.id}`}>{e.title}</a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </section>
         ))}
       </div>
       {full.length > 0 && empty.length > 0 && (
-        <p class="cal-empty">No broadcast day is on record in {list.format(empty.map((m) => m.name))}.</p>
+        <p class="cal-empty">No broadcast is on record in {list.format(empty.map((m) => m.name))}.</p>
       )}
       {undated.length > 0 && (
         <section class="block">
           <div class="block__head">
             <H>Day not recorded</H>
-            <p class="block__note">{episodesText(undated.length)} from {year}, with only the month or the year on record</p>
+            <p class="block__note">{episodesText(undated.length)} from {year}, with only the year on record</p>
           </div>
           <ul class="ep-rows">
             {undated.slice(0, FIRST_UNDATED).map((e) => (

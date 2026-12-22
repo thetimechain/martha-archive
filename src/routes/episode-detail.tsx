@@ -5,7 +5,7 @@ import { Breadcrumbs, type Crumb } from "../views/components/Breadcrumbs.js";
 import { EpisodeCard, EpisodeList, formatDate } from "../views/components/EpisodeCard.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
 import { fetchEpisodePage, type EpisodePage } from "../db/pages/episode.js";
-import { plural, type IndexedEpisode } from "../db/pages/browse.js";
+import { plural, seasonHref, type IndexedEpisode } from "../db/pages/browse.js";
 import { breadcrumbsJsonLd, canonical, siteHost, tvEpisodeJsonLd } from "../lib/seo.js";
 import { GRADE_LABEL, MONTH_ONLY_TEXT, YEAR_ONLY_TEXT, gradeOf, gradeText } from "../lib/honesty.js";
 import { MERGED_EPISODES } from "../lib/merged-episodes.js";
@@ -110,7 +110,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
   const date = formatDate(ep.air_date, ep.air_year, ep.air_precision);
   const fromVideo = ep.provenance !== "seed";
   const numbered = ep.season !== null && ep.episode_number !== null && !ep.is_placeholder && !fromVideo;
-  const seasonHref = `/episodes?show=${ep.show_slug}&season=${ep.season}`;
+  const inSeason = ep.season === null ? null : seasonHref(ep.show_slug, ep.season);
   const url = canonical(`/episodes/${ep.id}`);
   const image = ep.photo_url ? canonical(ep.photo_url) : null;
   const description = ep.is_placeholder
@@ -119,7 +119,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
   const crumbs: Crumb[] = [
     { label: "Shows", href: "/shows" },
     { label: ep.show_name, href: `/shows/${ep.show_slug}` },
-    ...(ep.season !== null ? [{ label: `Season ${ep.season}`, href: seasonHref }] : []),
+    ...(inSeason ? [{ label: `Season ${ep.season}`, href: inSeason }] : []),
     { label: numbered ? `Episode ${ep.episode_number}` : ep.is_placeholder ? "Untitled broadcast" : page.numberOnly ? page.title.replace(/^.*, p/, "P") : page.title },
   ];
   const layout = {
@@ -156,12 +156,15 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
     );
 
   const video = page.video ? VIDEO_TEXT[page.video] : null;
+  // One length for each page: the video's, or the listing's when no video of this broadcast is known.
+  const videoMinutes = page.video && page.video !== "related" && ep.video_seconds ? Math.max(1, Math.round(ep.video_seconds / 60)) : null;
+  const listedMinutes = videoMinutes || fromVideo ? null : ep.runtime_minutes;
   const watch = video && ep.watch_url && (
     <p class="episode__watch">
       <a class={`button${page.video === "this" ? "" : " button--quiet"}`} href={ep.watch_url} rel="noreferrer">
         {video.button}
       </a>
-      {ep.video_seconds ? <span class="episode__length">{Math.max(1, Math.round(ep.video_seconds / 60))}-minute video</span> : null}
+      {videoMinutes && <span class="episode__length">{videoMinutes}-minute video</span>}
     </p>
   );
   const streaming = streamingNames(ep.streaming).filter((s) => s !== "marthastewart.tv");
@@ -172,7 +175,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
   return c.html(
     <Layout
       {...layout}
-      title={`${truncate(page.title, 90)}, ${ep.show_name}`}
+      title={[truncate(page.title, 90), page.sharedTitle && (numbered ? `season ${ep.season}, episode ${ep.episode_number}` : date), ep.show_name].filter(Boolean).join(", ")}
       og={{ title: `${page.title}, ${ep.show_name}`, description, url, type: "video.episode", image: image ?? undefined }}
       jsonLd={[
         tvEpisodeJsonLd({
@@ -183,7 +186,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
           air_year: ep.air_year,
           season: ep.season,
           episode_number: numbered ? ep.episode_number : null,
-          runtime_minutes: fromVideo ? null : ep.runtime_minutes,
+          runtime_minutes: page.video === "this" && videoMinutes ? videoMinutes : listedMinutes,
           photo_url: page.video === "this" ? image : null,
           show_name: ep.show_name,
           show_slug: ep.show_slug,
@@ -278,11 +281,11 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
                   <a href={`/shows/${ep.show_slug}`}>{ep.show_name}</a>
                 </dd>
               </div>
-              {ep.season !== null && (
+              {inSeason && (
                 <div>
                   <dt>Season</dt>
                   <dd>
-                    <a href={seasonHref}>Season {ep.season}</a>
+                    <a href={inSeason}>Season {ep.season}</a>
                     {numbered && `, episode ${ep.episode_number}`}
                   </dd>
                 </div>
@@ -293,10 +296,10 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
                   <dd>{network}</dd>
                 </div>
               )}
-              {ep.runtime_minutes && !fromVideo && (
+              {listedMinutes && (
                 <div>
                   <dt>Runtime</dt>
-                  <dd>{plural(ep.runtime_minutes, "minute")}</dd>
+                  <dd>{plural(listedMinutes, "minute")}</dd>
                 </div>
               )}
               {streaming.length > 0 && (
@@ -381,7 +384,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
           <section class="block">
             <div class="block__head">
               <h2>{ep.season === null ? `More ${ep.show_name.toLowerCase()}` : "More from this season"}</h2>
-              <a href={ep.season === null ? `/shows/${ep.show_slug}` : seasonHref}>{ep.season === null ? "All of them" : `All of season ${ep.season}`}</a>
+              <a href={inSeason ?? `/shows/${ep.show_slug}`}>{ep.season === null ? "All of them" : `All of season ${ep.season}`}</a>
             </div>
             <div class="ep-grid episode__more">
               {page.more.map((e) => (

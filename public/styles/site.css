@@ -36,9 +36,9 @@
   .site-nav--menu summary::-webkit-details-marker { display: none; }
   .site-nav--menu summary::after { content: ""; width: 0.5em; height: 0.5em; margin: -0.25em 0 0 0.6em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   .site-nav--menu[open] summary::after { transform: rotate(225deg); margin-top: 0.2em; }
-  .site-nav--menu[open] { flex-basis: 100%; order: 2; }
-  .site-nav--menu[open] summary { justify-content: flex-end; }
-  .site-nav--menu ul { display: grid; grid-template-columns: 1fr 1fr; border-top: var(--hairline); margin-bottom: var(--space-1); }
+  .site-header__row { position: relative; }
+  .site-nav--menu nav { position: absolute; z-index: 10; top: 100%; left: 0; right: 0; padding: 0 var(--space-2); background: var(--page-cream); border-bottom: var(--hairline); }
+  .site-nav--menu ul { display: grid; grid-template-columns: 1fr 1fr; border-top: var(--hairline); }
   .site-nav--menu li { border-bottom: var(--hairline); }
   .site-nav--menu li a { min-height: 48px; font-size: 1.0625rem; }
   .site-search { flex: 1 0 100%; order: 3; }

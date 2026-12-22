@@ -103,7 +103,7 @@ todayRoute.get("/today/:md", async (c) => {
             A date marked as inferred is worked out from the program code, which gives the week and day of the season. No listing states it.
           </p>
         )}
-        <p class="entry-note">Episodes on record by year alone are not on this page.</p>
+        <p class="entry-note">Episodes on record only by month or by year are not on this page.</p>
       </div>
     </Layout>,
   );

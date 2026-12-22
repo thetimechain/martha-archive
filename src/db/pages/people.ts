@@ -15,13 +15,14 @@ import {
   isTentative,
   matchKey,
   nameSlug,
-  namedIn,
   plainBio,
+  playlistNote,
   segmentName,
   shortRole,
   sortKey,
   type PlaceGroup,
 } from "./directory-text.js";
+import { MAY_SHOW_RUNDOWN_SQL } from "../../lib/rundown.js";
 import { plainTitle } from "./browse.js";
 
 export type Entry = {
@@ -34,10 +35,10 @@ export type Entry = {
   bio: string | null;
   shows: { slug: string; name: string }[];
   episodes: EpisodeCardData[];
-  /** Episodes whose record credits this entry without saying which segment it was. */
-  unexplained: number;
   /** Matched to episodes by subject; the listings may not give the name. */
   tentative: boolean;
+  /** The playlist named for them that some of their credits rest on, and how many. */
+  playlist: (Playlist & { credits: number }) | null;
 };
 export type Person = Entry & { coHost: { slug: string; name: string } | null };
 export type Place = Entry & {
@@ -58,7 +59,8 @@ export type Directory = {
 };
 
 type EntityRow = { slug: string; name: string; kind: string; entity_type: string; role: string | null };
-type LinkRow = { key: string; episode_id: string; note: string | null };
+type LinkRow = { key: string; episode_id: string; note: string | null; playlist?: string | null; rundown?: string | null };
+type Playlist = { slug: string; name: string };
 type EpisodeColumns = {
   id: string;
   title: string;
@@ -70,7 +72,7 @@ type EpisodeColumns = {
   photo_url: string | null;
   grade: string | null;
 };
-type Draft = { slug: string; name: string; kind: string; roles: string[]; bio: string | null; notes: Map<string, string | null>; guestIn: Set<string> };
+type Draft = { slug: string; name: string; kind: string; roles: string[]; bio: string | null; notes: Map<string, string | null>; guestIn: Set<string>; listedIn: Map<string, Playlist & { rundown: string | null }> };
 
 const TTL = 5 * 60_000;
 let cached: { at: number; value: Promise<Directory> } | null = null;
@@ -90,7 +92,12 @@ export function fetchDirectory(): Promise<Directory> {
 async function load(): Promise<Directory> {
   const [entities, links, guests, episodes] = await Promise.all([
     sql<EntityRow[]>`SELECT slug, name, kind, entity_type, role FROM mst_entities ORDER BY mentions DESC, slug`,
-    sql<LinkRow[]>`SELECT entity_slug AS key, episode_id, context AS note FROM mst_episode_entities ORDER BY id`,
+    sql<LinkRow[]>`
+      SELECT m.entity_slug AS key, m.episode_id, m.context AS note, c.slug AS playlist,
+        CASE WHEN c.slug IS NOT NULL AND ${sql.unsafe(MAY_SHOW_RUNDOWN_SQL)}
+          THEN (SELECT max(i.description) FROM mst_collection_items i WHERE i.vhx_id = e.mst_vhx_id) END AS rundown
+      FROM mst_episode_entities m JOIN episodes e ON e.id = m.episode_id
+      LEFT JOIN mst_collections c ON c.name = m.context ORDER BY m.id`,
     sql<LinkRow[]>`SELECT name AS key, episode_id, role AS note FROM episode_guests ORDER BY id`,
     sql<EpisodeColumns[]>`
       SELECT id, title, show_slug, show_name, air_date::text AS air_date, air_year, air_precision, photo_url, grade
@@ -117,7 +124,7 @@ async function load(): Promise<Directory> {
     let draft = book.get(key);
     if (!draft) {
       const head = target ?? e;
-      draft = { slug: head.slug, name: nameOf(head), kind: head.kind, roles: [], bio: null, notes: new Map(), guestIn: new Set() };
+      draft = { slug: head.slug, name: nameOf(head), kind: head.kind, roles: [], bio: null, notes: new Map(), guestIn: new Set(), listedIn: new Map() };
       book.set(key, draft);
     } else if (!alias && e.slug === nameSlug(e.name)) {
       // Two rows for one name: keep the address that spells the name properly.
@@ -132,16 +139,19 @@ async function load(): Promise<Directory> {
   }
   for (const l of links) {
     const draft = draftOf.get(l.key);
-    if (draft && !draft.notes.get(l.episode_id)) draft.notes.set(l.episode_id, l.note);
+    if (!draft || draft.notes.get(l.episode_id)) continue;
+    draft.notes.set(l.episode_id, l.note);
+    if (l.playlist) draft.listedIn.set(l.episode_id, { slug: l.playlist, name: l.note!, rundown: l.rundown ?? null });
   }
   for (const g of guests) {
     const key = matchKey(PERSON_ALIASES[nameSlug(g.key)]?.replace(/-/g, " ") ?? g.key);
     let draft = people.get(key);
     if (!draft) {
-      draft = { slug: nameSlug(g.key), name: g.key, kind: "guest", roles: [], bio: null, notes: new Map(), guestIn: new Set() };
+      draft = { slug: nameSlug(g.key), name: g.key, kind: "guest", roles: [], bio: null, notes: new Map(), guestIn: new Set(), listedIn: new Map() };
       people.set(key, draft);
     }
     draft.guestIn.add(g.episode_id);
+    draft.listedIn.delete(g.episode_id);
     if (g.note) draft.roles.push(g.note);
     draft.notes.set(g.episode_id, g.note);
   }
@@ -149,6 +159,7 @@ async function load(): Promise<Directory> {
   const showNames = new Map(episodes.map((e) => [e.show_slug, e.show_name ?? e.show_slug]));
   const finish = (d: Draft): Entry => {
     const own = episodes.filter((e) => d.notes.has(e.id));
+    const from = [...d.listedIn.values()][0];
     const role = ROLE_TEXT[d.slug] ?? shortRole(d.roles, d.name);
     const perShow = new Map<string, number>();
     for (const e of own) perShow.set(e.show_slug, (perShow.get(e.show_slug) ?? 0) + 1);
@@ -160,11 +171,12 @@ async function load(): Promise<Directory> {
       bio: d.bio && role && d.bio.replace(/\.$/, "").length <= role.length + 4 ? null : d.bio,
       shows: [...perShow].sort((a, b) => b[1] - a[1]).map(([slug]) => ({ slug, name: showNames.get(slug)! })),
       episodes: own.map((e) => {
-        const note = episodeNote(d.notes.get(e.id) ?? null, e.title, d.name, d.guestIn.has(e.id));
+        const list = d.listedIn.get(e.id);
+        const note = list ? playlistNote(list.name, list.rundown) : episodeNote(d.notes.get(e.id) ?? null, e.title, d.name, d.guestIn.has(e.id));
         return toCard({ ...e, title: plainTitle(e.title) }, note);
       }),
-      unexplained: own.filter((e) => !d.guestIn.has(e.id) && /^MSL Season \d+ Episode \S+$/.test(d.notes.get(e.id)?.trim() ?? "") && !namedIn(e.title, d.name)).length,
       tentative: d.roles.some(isTentative),
+      playlist: from ? { slug: from.slug, name: from.name, credits: own.filter((e) => d.listedIn.has(e.id)).length } : null,
     };
   };
   const byName = (a: Entry, b: Entry) => sortKey(a.name).localeCompare(sortKey(b.name), "en");
@@ -224,6 +236,14 @@ async function load(): Promise<Directory> {
     peopleWith: (entry) => shared(entry, peopleIn),
     placesWith: (entry) => shared(entry, placesIn),
   };
+}
+
+/** The people credited in the most episodes. A show's own hosts are left out, and so is a tie that the limit would cut in two. */
+export function mostCredited(people: Person[], limit: number): Person[] {
+  const sorted = people.filter((p) => !p.coHost && !p.tentative && p.episodes.length > 0).sort((a, b) => b.episodes.length - a.episodes.length);
+  const cut = sorted[limit]?.episodes.length ?? 0;
+  const whole = sorted.slice(0, limit).filter((p) => p.episodes.length > cut);
+  return whole.length ? whole : sorted.slice(0, limit);
 }
 
 /** "1997 to 2008", or a full date when there is one episode. */

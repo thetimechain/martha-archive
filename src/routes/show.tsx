@@ -10,7 +10,10 @@ import {
   fetchStartingPoints,
   fetchWholeShow,
   plural,
+  seasonHref,
   showTopics,
+  showYears,
+  tally,
   years,
   type SeasonSummary,
   type ShowSummary,
@@ -25,15 +28,8 @@ export const showRoute = new Hono();
 /** A show this short is listed whole on its own page. */
 const LISTED_WHOLE = 20;
 
-const yearsOf = (s: ShowSummary) => SHOW_TEXT[s.slug]?.years ?? s.years_label?.replace(/\s*–\s*/, " to ") ?? years(s.first_year, s.last_year);
 const networkOf = (s: ShowSummary) => SHOW_TEXT[s.slug]?.network ?? s.network;
 const n = (x: number) => x.toLocaleString("en-US");
-
-/** "1,217 episodes, 865 with a title", or only the first half when every one has a title. */
-function tally(s: Pick<ShowSummary, "entries" | "untitled" | "numbered">): string {
-  const titled = s.entries - s.untitled - s.numbered;
-  return titled === s.entries ? plural(s.entries, "episode") : `${plural(s.entries, "episode")}, ${n(titled)} with a title`;
-}
 
 showRoute.get("/shows", async (c) => {
   const [shows, lastImport, counts] = await Promise.all([fetchShowSummaries(), fetchLastImport(), fetchRowCounts()]);
@@ -65,7 +61,7 @@ showRoute.get("/shows", async (c) => {
           {shows.map((s) => (
             <li class="show-row" data-show={s.slug}>
               <a href={`/shows/${s.slug}`}>
-                <span class="show-row__years">{yearsOf(s)}</span>
+                <span class="show-row__years">{showYears(s)}</span>
                 <span>
                   <h2 class="show-row__name">{s.name}</h2>
                   <p class="show-row__text">{SHOW_TEXT[s.slug]?.description[0]}</p>
@@ -85,18 +81,13 @@ showRoute.get("/shows", async (c) => {
   );
 });
 
-const Season: FC<{ show: string; season: SeasonSummary }> = ({ show, season: s }) => {
-  const titled = s.entries - s.untitled - s.numbered;
-  return (
+const Season: FC<{ show: string; season: SeasonSummary }> = ({ show, season: s }) => (
     <li class={`season${s.photo_url ? "" : " season--type"}`}>
-      <a class="season__link" href={`/episodes?show=${show}&season=${s.season}`}>
+      <a class="season__link" href={seasonHref(show, s.season)}>
         {s.photo_url && <img src={s.photo_url} alt="" width={640} height={360} loading="lazy" decoding="async" />}
         <span class="season__name">Season {s.season}</span>
         <span class="season__meta">{years(s.first_year, s.last_year)}</span>
-        <span class="season__meta">
-          {plural(s.entries, "episode")}
-          {titled < s.entries ? `, ${n(titled)} with a title` : ", all titled"}
-        </span>
+        <span class="season__meta">{tally(s)}</span>
       </a>
       {s.collection && (
         <a class="season__videos" href={`/collections/${s.collection}`}>
@@ -105,15 +96,13 @@ const Season: FC<{ show: string; season: SeasonSummary }> = ({ show, season: s }
         </a>
       )}
     </li>
-  );
-};
+);
 
 /** What is on record, and what is not. */
 function countLine(s: ShowSummary): string {
-  const titled = s.entries - s.untitled - s.numbered;
   if (s.untitled > 0)
-    return `${plural(titled, "titled episode")}. Another ${n(s.untitled)} entries each stand for a weekday broadcast whose title has not been found; their dates are inferred from the season’s calendar.`;
-  if (s.numbered > 0) return `${plural(s.entries, "episode")}: ${n(titled)} with a title, and ${n(s.numbered)} known only by a program number and a video on marthastewart.tv.`;
+    return `${tally(s)}. The other ${n(s.untitled)} each stand for a weekday broadcast whose title has not been found; their dates are inferred from the season’s calendar.`;
+  if (s.numbered > 0) return `${tally(s)}. The other ${n(s.numbered)} are known only by a program number and a video on marthastewart.tv.`;
   const missing = (s.total_episodes ?? 0) - s.entries;
   if (missing > 0) return `${plural(s.entries, "episode")}, all with a title. The series is said to have run to about ${s.total_episodes}, so some ${missing} are still missing here.`;
   return s.entries <= LISTED_WHOLE ? `${plural(s.entries, "episode")}, all listed below.` : `${plural(s.entries, "episode")}, every one with a title.`;
@@ -144,13 +133,13 @@ showRoute.get("/shows/:slug", async (c) => {
     .slice(0, 12);
   const topics = showTopics(browse, slug);
   const url = canonical(`/shows/${slug}`);
-  const meta = [networkOf(show), yearsOf(show)].filter(Boolean).join(" · ");
-  const description = `${show.name}, ${yearsOf(show)}: ${tally(show)}. ${text ?? ""}`.trim();
+  const meta = [networkOf(show), showYears(show)].filter(Boolean).join(" · ");
+  const description = `${show.name}, ${showYears(show)}: ${tally(show)}. ${text ?? ""}`.trim();
   const [before, after] = [shows[at - 1], shows[at + 1]];
 
   return c.html(
     <Layout
-      title={`${show.name}, ${yearsOf(show)}`}
+      title={`${show.name}, ${showYears(show)}`}
       section="shows"
       styles={["browse", "hubs"]}
       description={description}

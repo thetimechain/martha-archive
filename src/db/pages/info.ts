@@ -2,7 +2,7 @@
 import { sql } from "../client.js";
 import { toCard, type EpisodeCardData } from "../../views/components/EpisodeCard.js";
 import { fetchBrowse, plainTitle, type Browse, type Topic } from "./browse.js";
-import { fetchDirectory, type Person } from "./people.js";
+import { fetchDirectory, mostCredited, type Person } from "./people.js";
 import type { Grade } from "../../lib/honesty.js";
 
 type Dated = EpisodeCardData | null;
@@ -82,17 +82,10 @@ export async function fetchFacts(): Promise<Facts> {
     mostGuests: guests[0] && guests[0].n !== guests[1]?.n ? { episode: card(guests[0]), n: guests[0].n } : null,
     mostRecipes: recipes[0] && recipes[0].n !== recipes[1]?.n ? { episode: card(recipes[0]), n: recipes[0].n } : null,
     recipes: { names: repeated.filter((r) => r.n === repeated[0]!.n).map((r) => r.key), n: repeated[0]?.n ?? 0 },
-    people: mostCredited(directory.people),
+    people: mostCredited(directory.people, 10),
     topics: topics.slice(0, 12),
     trends: trends(browse, topics),
   };
-}
-
-/** Up to ten people. A tie that would be cut in the middle is left out whole. */
-function mostCredited(people: Person[]): Person[] {
-  const sorted = people.filter((p) => !p.tentative && p.episodes.length > 0).sort((a, b) => b.episodes.length - a.episodes.length);
-  const cut = sorted[10]?.episodes.length ?? 0;
-  return sorted.slice(0, 10).filter((p) => p.episodes.length > cut);
 }
 
 /** The largest topic of each group, as a share of the episodes with any known subject in each period. */

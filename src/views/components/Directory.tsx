@@ -49,15 +49,6 @@ export const ShowLinks: FC<{ shows: Entry["shows"] }> = ({ shows }) => (
   </>
 );
 
-/** Says so when a credit rests on the record alone, with no segment to judge it by. */
-export const CreditNote: FC<{ entry: Entry }> = ({ entry: e }) =>
-  e.unexplained === 0 ? null : (
-    <p class="entry-note">
-      {e.unexplained === e.episodes.length ? (e.unexplained === 1 ? "The record credits" : "The records credit") : `In ${episodesText(e.unexplained)} the record credits`}{" "}
-      {e.name} without naming the segment.
-    </p>
-  );
-
 const FIRST = 12;
 
 /** Newest first: a dozen cards, then every other episode as rows behind one disclosure. */

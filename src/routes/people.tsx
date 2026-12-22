@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
-import { Appearances, CreditNote, DirectoryCard, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
+import { Appearances, DirectoryCard, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
 import { REMOVED_PEOPLE } from "../lib/merged-entities.js";
 import { fetchDirectory, span, type Person } from "../db/pages/people.js";
 import { letterOf } from "../db/pages/directory-text.js";
@@ -149,7 +149,12 @@ peopleRoute.get("/people/:slug", async (c) => {
           )}
         </p>
         {person.bio && <p class="entry-bio">{person.bio}</p>}
-        <CreditNote entry={person} />
+        {person.playlist && (
+          <p class="entry-note">
+            {person.playlist.credits === n ? "All" : person.playlist.credits} of these episodes are credited to {person.name} because marthastewart.tv
+            files their videos under <a href={`/collections/${person.playlist.slug}`}>{person.playlist.name}</a>.
+          </p>
+        )}
         {person.coHost && (
           <p class="entry-note">
             Also co-host of <a href={`/shows/${person.coHost.slug}`}>{person.coHost.name}</a>. Those episodes are listed with the show.

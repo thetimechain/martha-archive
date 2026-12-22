@@ -1,7 +1,7 @@
 // What each show was, in two sentences the episode records support. The research notes stored with
 // the shows are about how the list was made, so they are not shown.
 
-export type ShowText = { description: [string, string]; network?: string; years?: string };
+export type ShowText = { description: [string, string]; network?: string };
 
 export const SHOW_TEXT: Record<string, ShowText> = {
   "holiday-special": {
@@ -14,7 +14,7 @@ export const SHOW_TEXT: Record<string, ShowText> = {
   "martha-stewart-living": {
     network: "Syndicated, CBS and Hallmark Channel",
     description: [
-      "A half-hour of cooking, gardening, crafts and housekeeping, and the longest-running of the shows.",
+      "Cooking, gardening, crafts and housekeeping, and the longest-running of the shows.",
       "Its first four seasons had 30 episodes each; from the fifth, in 1997, it was a daily program, and it ended in February 2004.",
     ],
   },
@@ -32,7 +32,6 @@ export const SHOW_TEXT: Record<string, ShowText> = {
     ],
   },
   "apprentice-martha-stewart": {
-    years: "2005",
     description: [
       "One season of the business competition, with Martha Stewart in the boardroom.",
       "Dawna Stone won it in the last of its 16 episodes.",

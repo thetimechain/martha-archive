@@ -4,7 +4,7 @@ import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
 import { EpisodeCard } from "../views/components/EpisodeCard.js";
 import { Pagination } from "../views/components/Pagination.js";
-import { fetchCollectionItems, fetchCollections, mergedCollection, plainTitle, plural, type Collection, type CollectionItem } from "../db/pages/browse.js";
+import { fetchCollectionItems, fetchCollections, mergedCollection, plainTitle, plural, seasonHref, type Collection, type CollectionItem } from "../db/pages/browse.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
 import { breadcrumbsJsonLd, canonical, collectionPageJsonLd, siteHost } from "../lib/seo.js";
 import { parsePage } from "../lib/params.js";
@@ -15,7 +15,7 @@ export const collectionsRoute = new Hono();
 const PAGE_SIZE = 24;
 
 /** The originals are several megabytes each. */
-const small = (url: string) => `${url}?w=640&h=360&fit=crop&auto=format,compress`;
+const small = (url: string) => (url.startsWith("/") ? url : `${url}?w=640&h=360&fit=crop&auto=format,compress`);
 
 const Tile: FC<{ collection: Collection }> = ({ collection: col }) => (
   <li class={`tile${col.cover ? "" : " tile--type"}`}>
@@ -88,10 +88,11 @@ collectionsRoute.get("/collections", async (c) => {
 const minutes = (seconds: number | null) => (seconds ? plural(Math.max(1, Math.round(seconds / 60)), "minute") : null);
 
 const Video: FC<{ item: CollectionItem }> = ({ item }) => {
+  const title = plainTitle((item.title ?? "Untitled video").replace(/^CC\d+ E\d+ /, ""));
   const watch = item.watch_url && (
     <a class="video__watch" href={item.watch_url} rel="noreferrer">
       Watch on marthastewart.tv
-      <span class="visually-hidden">: {item.episode?.title ?? item.title}</span>
+      <span class="visually-hidden">: {item.episode?.title ?? title}</span>
     </a>
   );
   if (item.episode)
@@ -102,7 +103,6 @@ const Video: FC<{ item: CollectionItem }> = ({ item }) => {
       </li>
     );
   // Videos that are not an episode: web shorts, specials cut into parts.
-  const title = plainTitle((item.title ?? "Untitled video").replace(/^CC\d+ E\d+ /, ""));
   const text = item.description?.trim();
   return (
     <li class="video video--only">
@@ -134,7 +134,7 @@ collectionsRoute.get("/collections/:slug", async (c) => {
 
   const href = (p: number) => `/collections/${slug}${p > 1 ? `?page=${p}` : ""}`;
   const url = canonical(href(page));
-  const description = `${col.name}: ${plural(col.items, "video")} chosen by marthastewart.tv, with a link to the episode each one comes from.`;
+  const description = `${col.name}${page > 1 ? `, page ${page} of ${last}` : ""}: ${plural(col.items, "video")} chosen by marthastewart.tv, with a link to the episode each one comes from.`;
 
   return c.html(
     <Layout
@@ -143,7 +143,7 @@ collectionsRoute.get("/collections/:slug", async (c) => {
       styles={["archive", "browse"]}
       description={description}
       canonical={url}
-      og={{ title: col.name, description, url, image: col.cover ? small(col.cover) : undefined }}
+      og={{ title: col.name, description, url, image: col.cover ? new URL(small(col.cover), siteHost()).href : undefined }}
       jsonLd={[
         collectionPageJsonLd({ url, name: col.name, description, itemCount: col.items }),
         breadcrumbsJsonLd([
@@ -162,7 +162,7 @@ collectionsRoute.get("/collections/:slug", async (c) => {
         />
         {col.season !== null && (
           <p class="prose tally">
-            The same season in this archive, with air dates: <a href={`/episodes?show=martha-stewart-living&season=${col.season}`}>season {col.season} episodes</a>.
+            The same season in this archive, with air dates: <a href={seasonHref("martha-stewart-living", col.season)}>season {col.season} episodes</a>.
           </p>
         )}
         <ul class="ep-grid videos">

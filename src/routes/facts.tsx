@@ -5,6 +5,7 @@ import { Bars } from "../views/components/Bars.js";
 import { episodesText } from "../views/components/Directory.js";
 import { formatDate, type EpisodeCardData } from "../views/components/EpisodeCard.js";
 import { fetchFacts } from "../db/pages/info.js";
+import { fetchShowSummaries, tally } from "../db/pages/browse.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
 import { longDate } from "../lib/honesty.js";
 import { monthDayName, parseMonthDay } from "../lib/month-day.js";
@@ -20,7 +21,8 @@ const bottom = <T extends { n: number }>(rows: T[]) => rows.reduce((a, b) => (b.
 const dateOf = (e: EpisodeCardData) => formatDate(e.airDate, e.airYear, e.airPrecision);
 
 factsRoute.get("/facts", async (c) => {
-  const [f, lastImport, counts] = await Promise.all([fetchFacts(), fetchLastImport(), fetchRowCounts()]);
+  const [f, shows, lastImport, counts] = await Promise.all([fetchFacts(), fetchShowSummaries(), fetchLastImport(), fetchRowCounts()]);
+  const partly = shows.find((s) => s.untitled > 0);
   const [firstYear, lastYear] = [f.years[0]!.year, f.years[f.years.length - 1]!.year];
   const busiest = top(f.years);
   const decades = [...new Set(f.years.map((y) => Math.floor(y.year / 10) * 10))];
@@ -134,10 +136,10 @@ factsRoute.get("/facts", async (c) => {
               </div>
             ))}
           </div>
-          {f.untitled > 0 && (
+          {partly && (
             <p class="info-note">
-              Another {n(f.untitled)} broadcasts of The Martha Stewart Show are not counted here, because nothing is on record for them but an inferred date.{" "}
-              <a href="/gaps">What we don't know yet</a>
+              {partly.name}: {tally(partly)}. The other {n(partly.untitled)} are not counted here, because nothing is on record for them but an
+              inferred date. <a href="/gaps">What we don't know yet</a>
             </p>
           )}
         </section>
@@ -155,6 +157,7 @@ factsRoute.get("/facts", async (c) => {
                 valueHead="Episodes"
                 bars={f.people.map((p) => ({ label: p.name, href: `/people/${p.slug}`, value: p.episodes.length }))}
               />
+              <p class="info-note">The shows’ own hosts are left out.</p>
             </div>
             <div>
               <div class="block__head">

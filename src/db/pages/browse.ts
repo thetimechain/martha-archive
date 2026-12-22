@@ -35,6 +35,18 @@ export function years(first: number | null, last: number | null): string {
   return first === last ? String(first) : `${first} to ${last}`;
 }
 
+/** The years a show's episodes on record run from and to. Every page takes them from here. */
+export const showYears = (s: { first_year: number; last_year: number }) => years(s.first_year, s.last_year);
+
+/** "109 episodes with a title of 1,216 on record", or only "16 episodes" when every one has a title. */
+export function tally(s: { entries: number; untitled: number; numbered: number }): string {
+  const titled = s.entries - s.untitled - s.numbered;
+  return titled === s.entries ? plural(s.entries, "episode") : `${plural(titled, "episode")} with a title of ${s.entries.toLocaleString("en-US")} on record`;
+}
+
+/** A season in the order it aired. */
+export const seasonHref = (show: string, season: number) => `/episodes?show=${show}&season=${season}&sort=date-asc`;
+
 /** Serves what it has and refreshes behind the reader; only the first caller ever waits. */
 function keepFresh<T>(load: () => Promise<T>, ttlMs: number) {
   let kept: { value: T; at: number } | null = null;
@@ -264,7 +276,6 @@ export type ShowSummary = {
   slug: string;
   name: string;
   network: string | null;
-  years_label: string | null;
   total_episodes: number | null;
   first_year: number;
   last_year: number;
@@ -287,7 +298,7 @@ const COUNTS = sql`
 /** In order of first appearance on television. */
 export async function fetchShowSummaries(): Promise<ShowSummary[]> {
   return sql<ShowSummary[]>`
-    SELECT s.slug, s.name, s.network, s.years_label, s.total_episodes, count(DISTINCT e.season)::int AS seasons, ${COUNTS},
+    SELECT s.slug, s.name, s.network, s.total_episodes, count(DISTINCT e.season)::int AS seasons, ${COUNTS},
       (SELECT photo_url FROM episodes p WHERE p.show_slug = s.slug AND p.photo_url IS NOT NULL ORDER BY (p.id = 'msl-s08e191') DESC, p.air_date LIMIT 1) AS photo_url
     FROM shows s JOIN episodes e ON e.show_slug = s.slug
     GROUP BY s.id ORDER BY min(e.air_year), s.start_year, s.name`;
@@ -410,6 +421,8 @@ async function loadCollections(): Promise<Collection[]> {
       SELECT collection_slug AS slug, array_agg(vhx_id) AS videos FROM mst_collection_items GROUP BY collection_slug`,
   ]);
   const videos = new Map(items.map((i) => [i.slug, i.videos]));
+  // Chosen by eye where the playlist's own picture is too dark to read.
+  const chosen: Record<string, string> = { "what-s-for-dinner": "/static/episode-images/medium/345898.jpg" };
   // The stand-in picture on cdn.vhx.tv is a gray box, and no page may load it.
   const cover = (slug: string) => {
     const url = rows.find((r) => r.slug === slug)?.cover ?? null;
@@ -426,7 +439,7 @@ async function loadCollections(): Promise<Collection[]> {
         name: COLLECTION_NAME[r.slug] ?? straight(r.name),
         items: held.size,
         videos: held,
-        cover: slugs.map(cover).find(Boolean) ?? null,
+        cover: chosen[r.slug] ?? slugs.map(cover).find(Boolean) ?? null,
         season: season ? Number(season[1]) : null,
       };
     })
