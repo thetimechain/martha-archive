@@ -25,6 +25,7 @@
     "test:db": "DB_TESTS=1 vitest run tests/unit/db.test.ts",
     "data:regrade": "tsx src/import/regrade.ts",
     "data:rematch": "tsx src/import/rematch.ts",
+    "db:fixture": "tsx tests/fixtures/catalog.ts",
     "test:budgets": "tsx tools/budgets.ts",
     "test:ops": "tsx tools/run-ops.ts",
     "test:a11y": "tsx tools/a11y.mts",

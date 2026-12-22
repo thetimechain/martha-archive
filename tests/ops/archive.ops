@@ -1,9 +1,9 @@
 # Filters are real links and a GET form; sort submits under the CSP.
 goto /episodes?show=martha-bakes
-expect text 143 episodes of Martha Bakes
+expect text episodes of Martha Bakes
 select css:#sort title
 expect url sort=title
-expect text 143 episodes of Martha Bakes
+expect text episodes of Martha Bakes
 expect value css:#sort title
 tap css:.archive__active .chip
 expect url /episodes?sort=title

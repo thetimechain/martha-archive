@@ -1,0 +1,16 @@
+# A collection lists videos, each leading to its episode when the archive knows it.
+goto /collections
+expect count ".tiles > li" >=2
+tap css:.tiles a[href^="/collections/"]
+expect url /collections/
+expect count ".videos > li" >=2
+expect count ".videos a[href^='/episodes/']" >=1
+expect no-overflow
+expect no-errors
+# A video's segments are shown only when it is known to be the same broadcast.
+goto /episodes/msl-s07e020
+expect count ".segments > li" >=2
+expect no-text may be another program
+goto /episodes/msl-s07e139
+expect text so it may be another program
+expect no-text A rundown of some other program

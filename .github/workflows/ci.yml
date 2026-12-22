@@ -52,6 +52,7 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm data:import
       - run: node scripts/mst-persist-entities.mjs
+      - run: pnpm db:fixture
       - run: pnpm test:db
       - run: npx playwright install --with-deps chromium
       - name: Start the server
