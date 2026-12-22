@@ -63,6 +63,14 @@ export function untitledTitle(airDate: string | null, entry?: { index: number; o
   return entry && entry.of > 1 ? `${base}, entry ${entry.index} of ${entry.of}` : base;
 }
 
+const PROGRAM_CODE_TITLE = /^MSL\s+(?:S(?:eason)?|Episode)\s*(\d+)\s*E(?:pisode)?\s*(\d+)V?\.?$/i;
+
+/** "MSL Season 10 Episode 123V" names a tape, not an episode: "Season 10, program 123". Null for a real title. */
+export function programTitle(title: string): string | null {
+  const m = title.trim().match(PROGRAM_CODE_TITLE);
+  return m ? `Season ${Number(m[1])}, program ${m[2]}` : null;
+}
+
 export function subjectKey(value: string): string {
   const key = value.trim().toLowerCase();
   return SUBJECT_ALIASES[key] ?? value.trim();
@@ -103,6 +111,8 @@ export type GradeInput = {
   season: number | null;
   episodeNumber: number | null;
   tags: string[];
+  /** 'marthastewart-tv' for a row made from a video listing, which never states an air date. */
+  provenance?: string | null;
 };
 
 export type GradeOutput = {
@@ -146,13 +156,15 @@ export function regradeAll(rows: GradeInput[]): { out: GradeOutput[]; disputes: 
   const out = rows.map((r) => {
     const ph = placeholder.get(r.id)!;
     const yearOnly = yearOnlyIds.has(r.id);
+    const fromVideo = r.provenance === "marthastewart-tv" && !ph;
+    const inferredDate = fromVideo && r.airPrecision === "day" && !yearOnly;
     return {
       id: r.id,
-      grade: gradeOf({ confidence: r.confidence, singleSource: r.singleSource, isPlaceholder: ph }),
+      grade: inferredDate ? "inferred" : gradeOf({ confidence: r.confidence, singleSource: r.singleSource, isPlaceholder: ph }),
       isPlaceholder: ph,
       synopsisGenerated: !ph && isGeneratedSynopsis(r.description),
       numberDisputed: disputed.has(r.id),
-      title: ph ? untitledTitle(r.airDate, entry.get(r.id)) : r.title,
+      title: ph ? untitledTitle(r.airDate, entry.get(r.id)) : ((fromVideo && programTitle(r.title)) || r.title),
       description: ph ? null : cleanSynopsis(r.description),
       airPrecision: yearOnly ? "year" : r.airPrecision,
     };

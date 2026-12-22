@@ -1,10 +1,13 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { normalizeEpisode } from "../../src/import/normalize.js";
 import {
   cleanSynopsis,
   gradeOf,
   isGeneratedSynopsis,
   isPersonFiledAsRecipe,
   isPlaceholder,
+  programTitle,
   regradeAll,
   segments,
   subjectKey,
@@ -87,5 +90,64 @@ describe("regradeAll", () => {
     expect(by.a.title).toBe("A Title");
     expect(by.a.description).toBe("A real synopsis.");
     expect(untitledTitle("2005-09-14")).toBe("Untitled broadcast, September 14, 2005");
+  });
+});
+
+describe("records made from a video listing", () => {
+  const crawl = (o: Partial<GradeInput>) =>
+    row({ title: "MSL Season 9 Episode 484V", description: null, confidence: "inferred", singleSource: true, airDate: "2002-08-01", season: 9, episodeNumber: 484, provenance: "marthastewart-tv", ...o });
+
+  it("names the program instead of repeating the tape label", () => {
+    expect(programTitle("MSL Season 10 Episode 123V")).toBe("Season 10, program 123");
+    expect(programTitle("MSL S9 E063V")).toBe("Season 9, program 063");
+    expect(programTitle("MSL S9 E375V Chef Rick Bayless")).toBeNull();
+    expect(programTitle("Lamb Chops")).toBeNull();
+  });
+
+  it("calls a date worked out from the code inferred, and is not a placeholder", () => {
+    const [dated, undated] = regradeAll([crawl({}), crawl({ id: "y", airDate: null, airPrecision: "year" })]).out;
+    expect(dated).toMatchObject({ grade: "inferred", isPlaceholder: false, title: "Season 9, program 484", airPrecision: "day" });
+    expect(undated).toMatchObject({ grade: "partial", isPlaceholder: false });
+  });
+
+  it("leaves a seed record with the same title alone", () => {
+    expect(regradeAll([crawl({ provenance: "seed" })]).out[0]).toMatchObject({ grade: "partial", title: "MSL Season 9 Episode 484V" });
+  });
+});
+
+describe("regrading the seed files", () => {
+  const load = (f: string) => JSON.parse(readFileSync(new URL(`../../data/${f}`, import.meta.url), "utf8"));
+  const seen = new Map<string, GradeInput>();
+  for (const raw of [...load("episodes.json").episodes, ...load("msl_s1s4.json"), ...load("msl_s5_s9.json")]) {
+    const { episode: e, tags } = normalizeEpisode(raw);
+    if (seen.has(e.id)) continue;
+    seen.set(e.id, {
+      id: e.id,
+      showSlug: e.showSlug,
+      title: e.title,
+      description: e.description ?? null,
+      confidence: e.confidence ?? "inferred",
+      singleSource: e.singleSource ?? false,
+      airDate: e.airDate ?? null,
+      airPrecision: e.airPrecision ?? null,
+      season: e.season ?? null,
+      episodeNumber: e.episodeNumber ?? null,
+      tags: tags.map((t) => t.tag),
+      provenance: "seed",
+    });
+  }
+  const rows = [...seen.values()];
+  const first = regradeAll(rows).out;
+
+  it("keeps the published grade counts", () => {
+    const counts: Record<string, number> = {};
+    for (const o of first) counts[o.grade] = (counts[o.grade] ?? 0) + 1;
+    expect(counts).toEqual({ confirmed: 239, single: 794, inferred: 1107, partial: 357 });
+  });
+
+  it("gives the same result the second time", () => {
+    // As regrade.ts does: titles and synopses are read from the originals, everything else from the last pass.
+    const again = regradeAll(rows.map((r, i) => ({ ...r, tags: first[i]!.isPlaceholder ? r.tags.filter((t) => t === "unconfirmed") : r.tags }))).out;
+    expect(again).toEqual(first);
   });
 });

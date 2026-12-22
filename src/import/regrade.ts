@@ -20,10 +20,11 @@ export async function regrade(pg: Pg) {
       season: number | null;
       episode_number: number | null;
       tags: string[] | null;
+      provenance: string | null;
     }[]
   >`
     SELECT e.id, e.show_slug, COALESCE(e.source_title, e.title) AS title, COALESCE(e.source_description, e.description) AS description, e.confidence::text AS confidence, e.single_source,
-           to_char(e.air_date, 'YYYY-MM-DD') AS air_date, e.air_date_raw, e.air_precision, e.season, e.episode_number,
+           to_char(e.air_date, 'YYYY-MM-DD') AS air_date, e.air_date_raw, e.air_precision, e.season, e.episode_number, e.provenance,
            (SELECT array_agg(t.tag) FROM episode_tags t WHERE t.episode_id = e.id) AS tags
     FROM episodes e`;
   const input: GradeInput[] = rows.map((r) => ({
@@ -39,6 +40,7 @@ export async function regrade(pg: Pg) {
     season: r.season,
     episodeNumber: r.episode_number,
     tags: r.tags ?? [],
+    provenance: r.provenance,
   }));
   const { out, disputes, yearOnly } = regradeAll(input);
   const original = new Map(input.map((r) => [r.id, r]));
