@@ -24,7 +24,7 @@ export function toCard(e: any, note?: string | null): EpisodeCardData {
     airDate: e.air_date ?? e.airDate ?? null,
     airYear: e.air_year ?? e.airYear ?? null,
     airPrecision: e.air_precision ?? e.airPrecision ?? null,
-    inferred: !!(e.is_placeholder ?? e.isPlaceholder),
+    inferred: e.grade ? e.grade === "inferred" : !!(e.is_placeholder ?? e.isPlaceholder),
     photoUrl: e.photo_url ?? e.photoUrl ?? null,
     note: note ?? null,
   };
