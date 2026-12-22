@@ -63,12 +63,12 @@ export function untitledTitle(airDate: string | null, entry?: { index: number; o
   return entry && entry.of > 1 ? `${base}, entry ${entry.index} of ${entry.of}` : base;
 }
 
-const PROGRAM_CODE_TITLE = /^MSL\s+(?:S(?:eason)?|Episode)\s*(\d+)\s*E(?:pisode)?\s*(\d+)V?\.?$/i;
+const TAPE_LABEL = /^MSL\s+(?:S(?:eason)?|Episode)\s*(\d+)\s*E(?:pisode)?\s*(\d+)V?\.?(?:\s+(\S.{3,}))?$/i;
 
-/** "MSL Season 10 Episode 123V" names a tape, not an episode: "Season 10, program 123". Null for a real title. */
+/** "MSL Season 9 Episode 301V Easter with Mrs. Kostyra" is a tape label: the title after the code, or "Season 9, program 301". Null for a real title. */
 export function programTitle(title: string): string | null {
-  const m = title.trim().match(PROGRAM_CODE_TITLE);
-  return m ? `Season ${Number(m[1])}, program ${m[2]}` : null;
+  const m = title.trim().match(TAPE_LABEL);
+  return m ? (m[3] ?? `Season ${Number(m[1])}, program ${m[2]}`) : null;
 }
 
 export function subjectKey(value: string): string {
@@ -92,9 +92,16 @@ export const GRADE_TEXT: Record<Grade, string> = {
   confirmed: "Recorded in two or more independent sources.",
   single: "Recorded in one episode listing. It has not yet been checked against a second.",
   partial: "Documented from limited sources. Details may be incomplete.",
-  inferred:
-    "This entry stands for one weekday broadcast of the season. Its date is inferred from the season's broadcast calendar; its title, guests and content have not been found in public records.",
+  inferred: "The date is inferred from the season's broadcast calendar. No listing states it.",
 };
+
+/** GRADE_TEXT for one record. Two kinds are inferred: a placeholder, and a real video whose code gives its date. */
+export function gradeText(grade: Grade, isPlaceholder: boolean): string {
+  if (grade !== "inferred") return GRADE_TEXT[grade];
+  return isPlaceholder
+    ? "This entry stands for one weekday broadcast of the season. Its date is inferred from the season's broadcast calendar; its title, guests and content have not been found in public records."
+    : "The video of this program is on record. Its date is inferred from the program code, which gives the week and day of the season; no listing states it.";
+}
 
 export const YEAR_ONLY_TEXT = "The listing gives the year of this episode but not the day.";
 export const GENERATED_TEXT = "No synopsis is on record for this episode. The listing names these segments:";
@@ -141,7 +148,9 @@ export function regradeAll(rows: GradeInput[]): { out: GradeOutput[]; disputes: 
     return m;
   };
   const janFirst = count((r) => (r.airDate && r.airDate.slice(5, 10) === "01-01" ? `${r.showSlug} ${r.airDate.slice(0, 10)}` : null));
-  const codes = count((r) => (r.season !== null && r.episodeNumber !== null && !placeholder.get(r.id) ? `${r.showSlug} ${r.season} ${r.episodeNumber}` : null));
+  // In seasons 5-9 a video's number is its program code (week and day), which cannot dispute a running episode number.
+  const programCode = (r: GradeInput) => r.provenance === "marthastewart-tv" && r.season !== null && r.season >= 5 && r.season <= 9;
+  const codes = count((r) => (r.season !== null && r.episodeNumber !== null && !placeholder.get(r.id) && !programCode(r) ? `${r.showSlug} ${r.season} ${r.episodeNumber}` : null));
   const untitledDays = count((r) => (placeholder.get(r.id) && r.airDate ? `${r.showSlug} ${r.airDate.slice(0, 10)}` : null));
 
   const yearOnlyIds = new Set([...janFirst.values()].filter((g) => g.length > 1).flat().map((r) => r.id));

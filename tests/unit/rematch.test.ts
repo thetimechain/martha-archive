@@ -4,6 +4,7 @@ import {
   codeDate,
   moveLinks,
   planMatches,
+  planRecords,
   resolveEntities,
   titleHits,
   tokens,
@@ -141,6 +142,35 @@ describe("planMatches", () => {
   });
 });
 
+describe("planRecords", () => {
+  const programme = (id: number, code: string, o: Partial<Video> = {}): Video => ({ ...video(id, code), duration_seconds: 2500, ...o });
+
+  it("adds one record per programme no episode owns", () => {
+    const videos = [
+      programme(1, "7253"),
+      programme(2, "7253"), // a second upload of an owned programme
+      programme(3, "7063"),
+      programme(4, "7063"),
+      programme(5, "9301", { title: "MSL Season 9 Episode 301V Easter with Mrs. Kostyra" }),
+      programme(6, "7064", { duration_seconds: 240 }),
+      programme(7, "7065", { title: "How to Make a Quilt", slug: "yoyoquilt" }),
+    ];
+    const plan = { matches: new Map([["msl-s07e001", { vhxId: 1, score: "1.000:air_date" }]]) };
+    const added = planRecords(plan, videos);
+    expect(added.map((r) => [r.id, r.mst_vhx_id, r.episode_number])).toEqual([
+      ["mst-msl7063v", 3, 63],
+      ["mst-msl9301v", 5, 301],
+    ]);
+    for (const r of added) plan.matches.set(r.id, { vhxId: r.mst_vhx_id!, score: "1.000:augmented" });
+    expect(planRecords(plan, videos)).toEqual([]);
+  });
+
+  it("does not reuse the id of a merged record", () => {
+    const ids = planRecords({ matches: new Map() }, [programme(3, "7063"), programme(5, "9301")]).map((r) => r.id);
+    for (const id of ids) expect(MERGED_EPISODES[id]).toBeUndefined();
+  });
+});
+
 describe("people and places", () => {
   const entity = (slug: string, o: Partial<Entity> = {}): Entity => ({ slug, name: slug, entity_type: "place", role: null, ...o });
 
@@ -183,7 +213,10 @@ describe("people and places", () => {
       link({ entity_slug: "parrots-of-the-world", source: "collection:petkeeping-1" }),
     ];
     const moved = moveLinks(links, videos, plan, entities);
-    expect(moved).toEqual([link({ episode_id: "new", entity_slug: "city-bakery-nyc" })]);
+    expect(moved).toEqual([
+      link({ episode_id: "new", entity_slug: "city-bakery-nyc" }),
+      link({ episode_id: "bare", entity_slug: "city-bakery-nyc" }), // the date identifies the video, whatever its rundown says
+    ]);
     expect(moveLinks(moved, new Map([["new", 1], ["bare", 2]]), plan, entities)).toEqual(moved);
   });
 });

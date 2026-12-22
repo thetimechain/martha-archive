@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { normalizeEpisode } from "../../src/import/normalize.js";
 import {
   cleanSynopsis,
+  GRADE_TEXT,
   gradeOf,
+  gradeText,
   isGeneratedSynopsis,
   isPersonFiledAsRecipe,
   isPlaceholder,
@@ -100,7 +102,9 @@ describe("records made from a video listing", () => {
   it("names the program instead of repeating the tape label", () => {
     expect(programTitle("MSL Season 10 Episode 123V")).toBe("Season 10, program 123");
     expect(programTitle("MSL S9 E063V")).toBe("Season 9, program 063");
-    expect(programTitle("MSL S9 E375V Chef Rick Bayless")).toBeNull();
+    expect(programTitle("MSL Episode 7 Episode 132V")).toBe("Season 7, program 132");
+    expect(programTitle("MSL Season 9 Episode 301V Easter with Mrs. Kostyra")).toBe("Easter with Mrs. Kostyra");
+    expect(programTitle("Chef Rick Bayless")).toBeNull();
     expect(programTitle("Lamb Chops")).toBeNull();
   });
 
@@ -110,8 +114,24 @@ describe("records made from a video listing", () => {
     expect(undated).toMatchObject({ grade: "partial", isPlaceholder: false });
   });
 
+  it("does not read a program code as a disputed episode number", () => {
+    const seed = crawl({ id: "seed", provenance: "seed", title: "Lamb Chops" });
+    expect(regradeAll([crawl({}), seed]).disputes).toEqual([]);
+    expect(regradeAll([crawl({ season: 10 }), { ...seed, season: 10 }]).disputes).toHaveLength(1);
+  });
+
   it("leaves a seed record with the same title alone", () => {
     expect(regradeAll([crawl({ provenance: "seed" })]).out[0]).toMatchObject({ grade: "partial", title: "MSL Season 9 Episode 484V" });
+  });
+});
+
+describe("gradeText", () => {
+  it("says a placeholder has no content on record, and a dated video only an inferred date", () => {
+    expect(gradeText("inferred", true)).toMatch(/title, guests and content have not been found/);
+    expect(gradeText("inferred", false)).toMatch(/^The video of this program is on record/);
+    expect(gradeText("inferred", false)).not.toMatch(/not been found/);
+    expect(GRADE_TEXT.inferred).not.toMatch(/video|content|title/);
+    expect(gradeText("single", false)).toBe(GRADE_TEXT.single);
   });
 });
 

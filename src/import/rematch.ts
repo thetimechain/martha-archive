@@ -2,6 +2,7 @@
 // Reads and writes only the database. A dry run does the same work and rolls it back.
 import "dotenv/config";
 import type { TransactionSql } from "postgres";
+import { programTitle } from "../lib/honesty.js";
 import { MERGED_EPISODES } from "../lib/merged-episodes.js";
 import { MATCH } from "../lib/rundown.js";
 import { regrade } from "./regrade.js";
@@ -20,6 +21,9 @@ const WEEK_ONE: Record<number, string> = {
   9: "2001-09-03",
 };
 const DAY_MS = 86_400_000;
+/** Seconds. The shortest coded programme listed runs 11:31; the longest clip, 10:08. */
+const SHORTEST_PROGRAMME = 660;
+const SEASON_START_YEAR = 1992;
 
 /** "MSL Season 7 Episode 253V" or ".../msl7253v" -> season 7, code 253. */
 export function videoCode(title: string | null, slug: string | null): Code | null {
@@ -82,7 +86,7 @@ export type EpisodeRow = {
   air_precision: string | null;
   mst_vhx_id: number | null;
 };
-export type Video = { vhx_id: number; title: string | null; slug: string | null; rundown: string | null };
+export type Video = { vhx_id: number; title: string | null; slug: string | null; rundown: string | null; duration_seconds?: number | null };
 export type Match = { vhxId: number; score: string };
 export type Plan = {
   /** Every episode that keeps or gains a video. */
@@ -153,6 +157,32 @@ export function planMatches(episodes: EpisodeRow[], videos: Video[]): Plan {
     else matches.set(e.id, { vhxId: e.mst_vhx_id, score: `1.000:${MATCH.ownVideo}` });
   }
   return { matches, merged, counts };
+}
+
+export type NewRecord = EpisodeRow & Code;
+
+/** Programmes no episode owns get a record of their own, as the original crawl gave the rest. */
+export function planRecords(plan: Pick<Plan, "matches">, videos: Video[]): NewRecord[] {
+  const codeOf = (v: Video) => videoCode(v.title, v.slug);
+  const owned = new Set([...plan.matches.values()].map((m) => m.vhxId));
+  const taken = new Set(videos.filter((v) => owned.has(v.vhx_id)).flatMap((v) => codeOf(v) ?? []).map((c) => key(c.season, c.code)));
+  const out: NewRecord[] = [];
+  for (const v of videos) {
+    const c = codeOf(v);
+    if (!c || !v.title || (v.duration_seconds ?? 0) < SHORTEST_PROGRAMME || taken.has(key(c.season, c.code))) continue;
+    taken.add(key(c.season, c.code));
+    out.push({
+      ...c,
+      id: `mst-msl${c.season}${String(c.code).padStart(3, "0")}v`,
+      provenance: "marthastewart-tv",
+      episode_number: c.code,
+      title: v.title,
+      air_date: null,
+      air_precision: "year",
+      mst_vhx_id: v.vhx_id,
+    });
+  }
+  return out;
 }
 
 /** Duplicate places, and the segments that name a real place: slug -> the slug kept. */
@@ -245,7 +275,7 @@ export function moveLinks(links: Link[], videoOf: Map<string, number>, plan: Pic
     const slug = entity.get(l.entity_slug);
     const video = videoOf.get(l.episode_id);
     const episode = video === undefined ? undefined : owner.get(video);
-    if (!slug || !episode || plan.matches.get(episode)!.score.endsWith(`:${MATCH.airDateUnmatched}`)) continue;
+    if (!slug || !episode) continue;
     // The shop is credited only because its owner has a playlist; no rundown names it.
     if (slug === "parrots-of-the-world" && l.source.startsWith("collection:")) continue;
     const k = `${episode} ${slug}`;
@@ -286,14 +316,17 @@ export async function rematch(tx: TransactionSql) {
   const before = await fingerprint(tx);
   const countsBefore = await linkSummary(tx);
 
-  const episodes = await tx<EpisodeRow[]>`
+  const stored = await tx<EpisodeRow[]>`
     SELECT id, provenance, season, episode_number, title, to_char(air_date, 'YYYY-MM-DD') AS air_date, air_precision, mst_vhx_id
     FROM episodes WHERE show_slug = 'martha-stewart-living'`;
   const videos = await tx<(Video & { photo_url: string | null; photo_source_url: string | null; duration_seconds: number | null })[]>`
     SELECT DISTINCT ON (vhx_id) vhx_id, title, canonical_slug AS slug, description AS rundown, photo_url, photo_source_url, duration_seconds
     FROM mst_collection_items ORDER BY vhx_id, id`;
-  const plan = planMatches(episodes, videos);
+  const plan = planMatches(stored, videos);
   const { matches, merged, counts } = plan;
+  const added = planRecords(plan, videos);
+  for (const r of added) matches.set(r.id, { vhxId: r.mst_vhx_id!, score: `1.000:${MATCH.ownVideo}` });
+  const episodes = [...stored, ...added];
 
   const linked = counts.twoOrMoreHits! + counts.oneHit! + counts.noHits! + counts.noRundown!;
   check(linked >= 600 && linked <= 680, `${linked} dated episodes of seasons 5-9 have a video, expected about 636`);
@@ -301,7 +334,30 @@ export async function rematch(tx: TransactionSql) {
   check(new Set([...matches.values()].map((m) => m.vhxId)).size === matches.size, "two episodes share a video");
   for (const [id, kept] of merged) check(MERGED_EPISODES[id] === kept, `${id} -> ${kept} has no redirect in src/lib/merged-episodes.ts`);
 
-  const videoOf = new Map(episodes.filter((e) => e.mst_vhx_id !== null).map((e) => [e.id, e.mst_vhx_id!]));
+  check(added.length <= 40, `${added.length} programmes have no episode, expected 34 at most`);
+  const taken = new Set([...stored.map((e) => e.id), ...Object.keys(MERGED_EPISODES)]);
+  for (const r of added) check(!taken.has(r.id), `the id ${r.id} is already used`);
+  if (added.length) {
+    const byId = new Map(videos.map((v) => [v.vhx_id, v]));
+    const rows = added.map((r) => ({
+      ...r,
+      description: byId.get(r.mst_vhx_id!)!.rundown || null,
+      shown: programTitle(r.title) ?? r.title,
+      year: SEASON_START_YEAR + r.season,
+      runtime: Math.round(byId.get(r.mst_vhx_id!)!.duration_seconds! / 60),
+      network: r.season <= LAST_DATED_SEASON ? "Syndicated / CBS" : null,
+      url: `https://www.marthastewart.tv/videos/${byId.get(r.mst_vhx_id!)!.slug}`,
+    }));
+    await tx`
+      INSERT INTO episodes (id, show_slug, show_id, show_name, season, episode_number, title, source_title, air_year, air_precision,
+                            runtime_minutes, network, streaming, description, confidence, single_source, sources, provenance)
+      SELECT v.id, 'martha-stewart-living', (SELECT id FROM shows WHERE slug = 'martha-stewart-living'), 'Martha Stewart Living', v.season, v.code,
+             v.shown, v.title, v.year, 'year', v.runtime, v.network, ARRAY['marthastewart.tv'], v.description, 'inferred', true, ARRAY[v.url], 'marthastewart-tv'
+      FROM jsonb_to_recordset(${tx.json(rows)}::jsonb) AS v(id text, season int, code int, title text, shown text, year int, runtime int, network text, url text, description text)`;
+  }
+
+  // Credits are read off the videos the stored rows pointed at, before anything moved.
+  const videoOf = new Map(stored.filter((e) => e.mst_vhx_id !== null).map((e) => [e.id, e.mst_vhx_id!]));
   const byId = new Map(videos.map((v) => [v.vhx_id, v]));
   const links = await tx<Link[]>`SELECT episode_id, entity_slug, source, context FROM mst_episode_entities ORDER BY id`;
   const entities = await tx<Entity[]>`SELECT slug, name, entity_type, role FROM mst_entities`;
@@ -386,7 +442,7 @@ export async function rematch(tx: TransactionSql) {
       INSERT INTO import_runs (finished_at, source_files, rows_per_table)
       VALUES (now(), ${tx.json(["rematch"])}, ${tx.json(await linkSummary(tx))})`;
   }
-  return { plan, countsBefore, countsAfter: await linkSummary(tx), changed, dated: dates.length, creditsLost, unowned, episodes };
+  return { plan, countsBefore, countsAfter: await linkSummary(tx), changed, dated: dates.length, creditsLost, unowned, episodes, added };
 }
 
 class DryRun extends Error {}
@@ -402,7 +458,7 @@ async function main(apply: boolean) {
       console.log("[rematch] seasons 5-9 by air date:", JSON.stringify(r.plan.counts));
       console.log(`[rematch] episodes given another video: ${moved.filter((e) => now.has(e.id)).length}; video removed: ${moved.filter((e) => !now.has(e.id)).length}`);
       console.log(`[rematch] video records merged into episodes: ${r.plan.merged.size}; dated from their code: ${r.dated}`);
-      console.log(`[rematch] programmes with no episode record: ${r.unowned.length} ${r.unowned.map((v) => v.slug).join(" ")}`);
+      console.log(`[rematch] records added for programmes with no episode: ${r.added.length}; second uploads and clips left out: ${r.unowned.length} ${r.unowned.map((v) => v.slug).join(" ")}`);
       console.log(`[rematch] credits dropped with their video: ${r.creditsLost.length}`);
       console.table(Object.fromEntries(Object.keys(r.countsBefore).map((k) => [k, { before: r.countsBefore[k], after: r.countsAfter[k] }])));
       console.log(r.changed.length ? `[rematch] changed: ${r.changed.join(", ")}` : "[rematch] nothing to change");
