@@ -5,9 +5,6 @@
 //   1. Maps each acronym to its expansion.
 //   2. Decorates plain-text passages, wrapping each acronym in an <abbr>
 //      tag so browsers + screen readers show the expansion on hover/focus.
-//
-// Decoded from research at
-// E:/github/random/wiki/topics/martha-stewart-living-tv/wiki/topics/seasonal-arc.md.
 
 export const SHORTHAND: Record<string, string> = {
   COW: "Cookie of the Week",
@@ -48,16 +45,12 @@ const SHORTHAND_RE = new RegExp(
 /**
  * Wrap each known shorthand acronym in an <abbr title="…"> element.
  *
- * Input is treated as plain text (no HTML). It is HTML-escaped first; the
- * <abbr> tags are then injected into the escaped output. Safe to use as
- * the value of a `dangerouslySetInnerHTML` prop.
- *
- * Idempotent: if the input already contains `class="shorthand"`, returns it
- * unchanged.
+ * `text` is raw, untrusted text and is always HTML-escaped first, so the result
+ * is safe for `dangerouslySetInnerHTML`. Decorate each field once: a second pass
+ * escapes the first pass's markup.
  */
 export function decorateShorthand(text: string): string {
   if (!text) return "";
-  if (text.includes('class="shorthand"')) return text;
   const escaped = escapeHtml(text);
   return escaped.replace(SHORTHAND_RE, (m) => {
     const expansion = SHORTHAND[m] ?? "";
