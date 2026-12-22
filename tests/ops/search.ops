@@ -1,0 +1,24 @@
+# Typing leaves the page alone; Enter submits. The search stays in the box and as a removable filter.
+goto /episodes?show=martha-bakes
+type css:#q "pound cake"
+expect url show=martha-bakes
+press Enter
+expect url q=pound
+expect value css:#q "pound cake"
+expect text matching “pound cake”
+expect value css:#sort best
+expect text Pound Cake
+# Names lead to their own pages.
+goto /episodes?q=julia+child
+expect visible link:Julia Child
+expect text With Julia Child
+# Placeholders for untitled broadcasts hold nothing to find.
+goto /episodes?q=untitled+broadcast
+expect text No episodes matching
+expect visible link:topics
+# An empty result offers what does find something.
+goto /episodes?q=zzqx+pumpkin
+expect text These do find something
+tap css:.archive__empty .link-grid a
+expect url q=pumpkin
+expect no-errors
