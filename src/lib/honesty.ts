@@ -1,7 +1,9 @@
 // How well each record is supported, and what may be shown as fact.
 // Pure: used by the import's regrade pass and as a read-time fallback.
 
-export type Grade = "confirmed" | "single" | "partial" | "inferred";
+/** From the best supported to the least. */
+export const GRADES = ["confirmed", "single", "partial", "inferred"] as const;
+export type Grade = (typeof GRADES)[number];
 
 const PLACEHOLDER_TITLE = /^((the )?martha stewart show s\d+e\d+|season \d+ episode \d+)$/i;
 

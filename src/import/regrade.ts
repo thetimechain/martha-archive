@@ -2,7 +2,7 @@ import "dotenv/config";
 import { regradeAll, type GradeInput } from "../lib/honesty.js";
 import { parseAirDate } from "./normalize.js";
 
-type Pg = import("postgres").Sql;
+type Pg = import("postgres").Sql | import("postgres").TransactionSql;
 
 /** Recomputes grade, placeholder, synopsis, year-only and disputed-number columns over every row, including rows the seed import never touches. */
 export async function regrade(pg: Pg) {
@@ -85,6 +85,9 @@ export async function regrade(pg: Pg) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { migrationClient } = await import("../db/client.js");
   const pg = migrationClient();
-  await regrade(pg);
-  await pg.end();
+  try {
+    await pg.begin((tx) => regrade(tx));
+  } finally {
+    await pg.end();
+  }
 }
