@@ -1,0 +1,25 @@
+# @mobile
+# The numbers, the gaps, the shorthand and the design fit a phone and state only what is counted.
+goto /facts
+expect text Year with the most episodes
+expect count ".bars rect" >=40
+expect no-text Hallmark-era
+expect no-overflow
+expect no-text title on record
+expect no-text Titled episodes
+goto /gaps
+expect text of them known only by program number
+expect text Date inferred
+expect text broadcasts have no known title
+expect count .info-table>tbody>tr 12
+expect no-overflow
+goto /about/shorthand
+expect text Cake of the Month
+expect text Codes we have not worked out
+expect no-text Quick Cuisine
+expect no-overflow
+goto /design-system
+tap css:.brief>summary
+expect visible css:.brief__body
+expect no-overflow
+expect no-errors

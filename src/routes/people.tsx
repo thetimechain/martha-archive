@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
-import { Appearances, DirectoryCard, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
+import { Appearances, CreditNote, DirectoryCard, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
 import { fetchDirectory, span, type Person } from "../db/pages/people.js";
 import { letterOf } from "../db/pages/directory-text.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
@@ -26,7 +26,7 @@ peopleRoute.get("/people", async (c) => {
       title="People"
       section="people"
       styles={["hubs"]}
-      description={`${onScreen.length} guests, chefs, contributors and family members who appeared on Martha Stewart's television shows, each with a list of episodes.`}
+      description={`${onScreen.length} guests, chefs, contributors and family members named in the records of Martha Stewart's television shows, each with a list of episodes.`}
       canonical={canonical("/people")}
       jsonLd={[
         breadcrumbsJsonLd([
@@ -44,11 +44,11 @@ peopleRoute.get("/people", async (c) => {
       <div class="page">
         <PageHead
           title="People"
-          lede={`${onScreen.length} guests, chefs, contributors and family members, each with the episodes they appear in.`}
+          lede={`${onScreen.length} guests, chefs, contributors and family members, each with the episodes that name them.`}
         />
 
         <section>
-          <h2 class="section-title">Most often on screen</h2>
+          <h2 class="section-title">Most often credited</h2>
           <ul class="dir-cards">
             {frequent.map((p) => (
               <DirectoryCard entry={p} base="/people" />
@@ -148,6 +148,7 @@ peopleRoute.get("/people/:slug", async (c) => {
           )}
         </p>
         {person.bio && <p class="entry-bio">{person.bio}</p>}
+        <CreditNote entry={person} />
         {person.coHost && (
           <p class="entry-note">
             Also co-host of <a href={`/shows/${person.coHost.slug}`}>{person.coHost.name}</a>. Those episodes are listed with the show.
@@ -171,8 +172,8 @@ peopleRoute.get("/people/:slug", async (c) => {
             </p>
           </section>
         )}
-        <SharedList items={directory.peopleWith(person)} base="/people" title="Also appeared with" />
-        <SharedList items={directory.placesWith(person)} base="/places" title="Places in the same episodes" />
+        <SharedList items={directory.peopleWith(person)} base="/people" title="Named in the same episodes" />
+        <SharedList items={directory.placesWith(person)} base="/places" title="Places named in the same episodes" />
         <Neighbours previous={directory.people[at - 1]} next={directory.people[at + 1]} base="/people">
           <a href="/people">All people</a>
         </Neighbours>

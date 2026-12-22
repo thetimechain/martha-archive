@@ -244,27 +244,41 @@ function matchLead(text: string, name: string): number {
 
 const NOT_A_NOTE = /^(also )?(appear(ed|s) (on|in) (the|this) episode|co-host|unknown)$/i;
 
-/** Why this episode is listed: what the source says happened, never a production code. */
-export function episodeNote(context: string | null, title: string, name: string, isRole = false): string | null {
-  if (!context || /\(NYC\)( —|$)/.test(context)) return null;
-  let text = context
-    .replace(/^MSL Season \d+ Episode \S+\s*/i, "")
-    .replace(/^Episode \d+\s*/i, "")
-    .replace(/^[-–+\s]+/, "")
-    .replace(/^COOKIE OF THE WEEK:\s*/, "Cookie of the Week: ")
-    .replace(/^[A-Z][A-Z ]{3,}:\s*/, "")
-    .replace(/^(FTE?|FIELD TRIP)\s*[-–:]?\s+/i, "")
-    .replace(/^[-–\s]+|^TO (?=[A-Z])/i, "")
-    .trim();
+/** True when a title carries the surname: the reader can see why the episode is listed. */
+export function namedIn(title: string, name: string): boolean {
+  return ` ${matchKey(title)} `.includes(` ${matchKey(name).split(" ").at(-1)} `);
+}
+
+/** How the record credits this entry in one episode: as a listed guest, or in the words of a segment. */
+export function episodeNote(context: string | null, title: string, name: string, isGuest = false): string | null {
   // A guest-list role mixes who the person is with what they did; only the second belongs here.
-  if (isRole) {
-    text = text
+  if (isGuest) {
+    const did = (context ?? "")
       .split(/;\s*/)
-      .filter((p) => WHAT_THEY_DID.test(p))
+      .filter((p) => WHAT_THEY_DID.test(p) && !NOT_A_NOTE.test(p))
+      .map((p) => capital(spellOut(p)))
       .join("; ");
+    return shorten(did ? `Guest. ${did}` : "Guest");
   }
-  text = capital(spellOut(text));
+  if (!context || /\(NYC\)( —|$)/.test(context)) return null;
+  const text = capital(
+    spellOut(
+      context
+        .replace(/^MSL Season \d+ Episode \S+\s*/i, "")
+        .replace(/^Episode \d+\s*/i, "")
+        .replace(/^[-–+\s]+/, "")
+        .replace(/^COOKIE OF THE WEEK:\s*/, "Cookie of the Week: ")
+        .replace(/^[A-Z][A-Z ]{3,}:\s*/, "")
+        .replace(/^(FTE?|FIELD TRIP)\s*[-–:]?\s+/i, "")
+        .replace(/^[-–\s]+|^TO (?=[A-Z])/i, "")
+        .replace(/[,\s]+(pts?\.?|parts?\b)(\s*\d.*)?$/i, "")
+        .replace(/ (GT|DYK|TOW|COM|COW|FTE?|QC)$/, "")
+        .trim(),
+    ),
+  );
   if (text.length < 4 || NOT_A_NOTE.test(text) || / signature dish$|founding director$/.test(text) || matchKey(text) === matchKey(name)) return null;
   if (matchKey(title).includes(matchKey(text))) return null;
-  return text.length > 140 ? `${text.slice(0, text.lastIndexOf(" ", 136))}…` : text;
+  return /[.!?]$/.test(text) ? shorten(text) : `Listed as “${shorten(text).replace(/“|”/g, '"')}”`;
 }
+
+const shorten = (text: string) => (text.length > 140 ? `${text.slice(0, text.lastIndexOf(" ", 136))}…` : text);

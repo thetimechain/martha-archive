@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
-import { Appearances, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
+import { Appearances, CreditNote, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
 import { fetchDirectory, span, type Place } from "../db/pages/people.js";
 import type { PlaceGroup } from "../db/pages/directory-text.js";
 import { formatDate } from "../views/components/EpisodeCard.js";
@@ -279,6 +279,7 @@ placesRoute.get("/places/:slug", async (c) => {
           )}
         </p>
         {place.bio && <p class="entry-bio">{place.bio}</p>}
+        <CreditNote entry={place} />
         {n > 0 ? (
           <Appearances episodes={place.episodes} title="Episodes" />
         ) : (
@@ -304,8 +305,8 @@ placesRoute.get("/places/:slug", async (c) => {
             )}
           </section>
         )}
-        <SharedList items={directory.peopleWith(place)} base="/people" title="People in the same episodes" />
-        <SharedList items={directory.placesWith(place)} base="/places" title="Other places in the same episodes" />
+        <SharedList items={directory.peopleWith(place)} base="/people" title="People named in the same episodes" />
+        <SharedList items={directory.placesWith(place)} base="/places" title="Other places named in the same episodes" />
         <Neighbours previous={at < 0 ? undefined : listed[at - 1]} next={at < 0 ? undefined : listed[at + 1]} base="/places">
           <a href="/places">All places</a>
         </Neighbours>

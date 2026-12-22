@@ -15,12 +15,14 @@ import {
   isTentative,
   matchKey,
   nameSlug,
+  namedIn,
   plainBio,
   segmentName,
   shortRole,
   sortKey,
   type PlaceGroup,
 } from "./directory-text.js";
+import { plainTitle } from "./browse.js";
 
 export type Entry = {
   slug: string;
@@ -32,6 +34,8 @@ export type Entry = {
   bio: string | null;
   shows: { slug: string; name: string }[];
   episodes: EpisodeCardData[];
+  /** Episodes whose record credits this entry without saying which segment it was. */
+  unexplained: number;
   /** Matched to episodes by subject; the listings may not give the name. */
   tentative: boolean;
 };
@@ -64,8 +68,9 @@ type EpisodeColumns = {
   air_year: number | null;
   air_precision: string | null;
   photo_url: string | null;
+  grade: string | null;
 };
-type Draft = { slug: string; name: string; kind: string; roles: string[]; bio: string | null; notes: Map<string, string | null> };
+type Draft = { slug: string; name: string; kind: string; roles: string[]; bio: string | null; notes: Map<string, string | null>; guestIn: Set<string> };
 
 const TTL = 5 * 60_000;
 let cached: { at: number; value: Promise<Directory> } | null = null;
@@ -88,7 +93,7 @@ async function load(): Promise<Directory> {
     sql<LinkRow[]>`SELECT entity_slug AS key, episode_id, context AS note FROM mst_episode_entities ORDER BY id`,
     sql<LinkRow[]>`SELECT name AS key, episode_id, role AS note FROM episode_guests ORDER BY id`,
     sql<EpisodeColumns[]>`
-      SELECT id, title, show_slug, show_name, air_date::text AS air_date, air_year, air_precision, photo_url
+      SELECT id, title, show_slug, show_name, air_date::text AS air_date, air_year, air_precision, photo_url, grade
       FROM episodes e
       WHERE NOT is_placeholder
         AND (EXISTS (SELECT 1 FROM mst_episode_entities m WHERE m.episode_id = e.id)
@@ -112,7 +117,7 @@ async function load(): Promise<Directory> {
     let draft = book.get(key);
     if (!draft) {
       const head = target ?? e;
-      draft = { slug: head.slug, name: nameOf(head), kind: head.kind, roles: [], bio: null, notes: new Map() };
+      draft = { slug: head.slug, name: nameOf(head), kind: head.kind, roles: [], bio: null, notes: new Map(), guestIn: new Set() };
       book.set(key, draft);
     } else if (!alias && e.slug === nameSlug(e.name)) {
       // Two rows for one name: keep the address that spells the name properly.
@@ -133,15 +138,15 @@ async function load(): Promise<Directory> {
     const key = matchKey(PERSON_ALIASES[nameSlug(g.key)]?.replace(/-/g, " ") ?? g.key);
     let draft = people.get(key);
     if (!draft) {
-      draft = { slug: nameSlug(g.key), name: g.key, kind: "guest", roles: [], bio: null, notes: new Map() };
+      draft = { slug: nameSlug(g.key), name: g.key, kind: "guest", roles: [], bio: null, notes: new Map(), guestIn: new Set() };
       people.set(key, draft);
     }
+    draft.guestIn.add(g.episode_id);
     if (g.note) draft.roles.push(g.note);
-    if (g.note || !draft.notes.has(g.episode_id)) draft.notes.set(g.episode_id, g.note);
+    draft.notes.set(g.episode_id, g.note);
   }
 
   const showNames = new Map(episodes.map((e) => [e.show_slug, e.show_name ?? e.show_slug]));
-  const guestRoles = new Set(guests.map((g) => g.note));
   const finish = (d: Draft): Entry => {
     const own = episodes.filter((e) => d.notes.has(e.id));
     const role = ROLE_TEXT[d.slug] ?? shortRole(d.roles, d.name);
@@ -155,9 +160,10 @@ async function load(): Promise<Directory> {
       bio: d.bio && role && d.bio.replace(/\.$/, "").length <= role.length + 4 ? null : d.bio,
       shows: [...perShow].sort((a, b) => b[1] - a[1]).map(([slug]) => ({ slug, name: showNames.get(slug)! })),
       episodes: own.map((e) => {
-        const note = d.notes.get(e.id) ?? null;
-        return toCard(e, episodeNote(note, e.title, d.name, guestRoles.has(note)));
+        const note = episodeNote(d.notes.get(e.id) ?? null, e.title, d.name, d.guestIn.has(e.id));
+        return toCard({ ...e, title: plainTitle(e.title) }, note);
       }),
+      unexplained: own.filter((e) => !d.guestIn.has(e.id) && /^MSL Season \d+ Episode \S+$/.test(d.notes.get(e.id)?.trim() ?? "") && !namedIn(e.title, d.name)).length,
       tentative: d.roles.some(isTentative),
     };
   };

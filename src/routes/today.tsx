@@ -22,7 +22,7 @@ todayRoute.get("/today/:md", async (c) => {
   const slug = monthDaySlug(day);
   if (slug !== c.req.param("md")) return c.redirect(`/today/${slug}`, 301);
 
-  const [{ episodes, inferredYears }, dayCounts, lastImport, counts] = await Promise.all([
+  const [{ episodes, untitledYears }, dayCounts, lastImport, counts] = await Promise.all([
     fetchDay(day.month, day.day),
     fetchDayCounts(),
     fetchLastImport(),
@@ -41,8 +41,8 @@ todayRoute.get("/today/:md", async (c) => {
       styles={["hubs"]}
       description={
         episodes.length
-          ? `${episodesText(episodes.length)} of Martha Stewart's television shows aired on ${name}, ${[...years.keys()].reverse().join(", ")}.`
-          : `No titled episode in the archive aired on ${name}. The nearest days that have one are linked.`
+          ? `${episodesText(episodes.length)} of Martha Stewart's television shows dated ${name}, in ${[...years.keys()].reverse().join(", ")}.`
+          : `No known episode in the archive is dated ${name}. The nearest days that have one are linked.`
       }
       canonical={canonical(`/today/${slug}`)}
       jsonLd={[
@@ -80,7 +80,7 @@ todayRoute.get("/today/:md", async (c) => {
 
         {episodes.length === 0 && (
           <>
-            <p>No episode with a title on record aired on {name}. These are the nearest days that have one.</p>
+            <p>No known episode in the archive is dated {name}. These are the nearest days that have one.</p>
             <p class="button-row">
               {near.map((d) => (
                 <a class="button" href={`/today/${monthDaySlug(d)}`}>
@@ -91,14 +91,19 @@ todayRoute.get("/today/:md", async (c) => {
           </>
         )}
 
-        {inferredYears.length > 0 && (
+        {untitledYears.length > 0 && (
           <p class="entry-note entry-note--end">
             By its season calendar, The Martha Stewart Show was also broadcast on {name} in{" "}
-            {new Intl.ListFormat("en-GB").format([...inferredYears].reverse().map(String))}. Those dates are inferred and the titles are
+            {new Intl.ListFormat("en-GB").format([...untitledYears].reverse().map(String))}. Those dates are inferred and the titles are
             not on record.
           </p>
         )}
-        <p class="entry-note">Only episodes with a known broadcast day appear here. Some are on record by year alone.</p>
+        {episodes.some((e) => e.inferred) && (
+          <p class="entry-note">
+            A date marked as inferred is worked out from the program code, which gives the week and day of the season. No listing states it.
+          </p>
+        )}
+        <p class="entry-note">Episodes on record by year alone are not on this page.</p>
       </div>
     </Layout>,
   );

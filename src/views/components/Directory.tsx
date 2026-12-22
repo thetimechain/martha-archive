@@ -7,7 +7,7 @@ export const episodesText = (n: number) => `${n.toLocaleString("en-US")} episode
 const showsText = (shows: Entry["shows"]) =>
   shows.length > 2 ? `${shows[0]!.name} and ${shows.length - 1} other shows` : shows.map((s) => s.name).join(", ");
 
-/** One compact line of a directory: name, who or what it is, where it appeared, how often. */
+/** One compact line of a directory: name, who or what it is, on which shows, how often. */
 export const DirectoryRow: FC<{ entry: Entry; base: string; showShows?: boolean }> = ({ entry: e, base, showShows = true }) => (
   <li class="dir-row" data-name={e.name.toLowerCase()}>
     <a href={`${base}/${e.slug}`}>
@@ -37,7 +37,7 @@ export const DirectoryCard: FC<{ entry: Entry; base: string }> = ({ entry: e, ba
   </li>
 );
 
-/** Links to the shows an entry appears on. */
+/** Links to the shows whose episodes name an entry. */
 export const ShowLinks: FC<{ shows: Entry["shows"] }> = ({ shows }) => (
   <>
     {shows.map((s, i) => (
@@ -48,6 +48,15 @@ export const ShowLinks: FC<{ shows: Entry["shows"] }> = ({ shows }) => (
     ))}
   </>
 );
+
+/** Says so when a credit rests on the record alone, with no segment to judge it by. */
+export const CreditNote: FC<{ entry: Entry }> = ({ entry: e }) =>
+  e.unexplained === 0 ? null : (
+    <p class="entry-note">
+      {e.unexplained === e.episodes.length ? (e.unexplained === 1 ? "The record credits" : "The records credit") : `In ${episodesText(e.unexplained)} the record credits`}{" "}
+      {e.name} without naming the segment.
+    </p>
+  );
 
 const FIRST = 12;
 

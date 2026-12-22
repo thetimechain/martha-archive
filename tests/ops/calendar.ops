@@ -18,3 +18,7 @@ expect status 404
 goto /calendar/1999x
 expect status 404
 expect unique-ids
+# A titled program with an inferred date is linked, and says so.
+goto /calendar/2002
+expect count ".is-guess a[href^='/episodes/'][aria-label$='date inferred']" >=40
+expect text is inferred from its program code

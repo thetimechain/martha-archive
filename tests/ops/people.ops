@@ -13,7 +13,7 @@ expect url /people/jacques-pepin
 goto /people/marc-morrone
 expect count .ep-card 12
 expect visible css:.more>summary
-expect text Also appeared with
+expect text Named in the same episodes
 expect no-overflow
 goto /people/nobody-by-this-name
 expect status 404

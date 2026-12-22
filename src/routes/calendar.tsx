@@ -78,7 +78,7 @@ calendarRoute.get("/calendar/:year{[0-9]{4}}", async (c) => {
   const at = years.findIndex((y) => y.year === year);
   if (at < 0) return c.notFound();
   const [previous, next] = [years[at - 1], years[at + 1]];
-  const { titled, inferred } = years[at]!;
+  const { titled, untitled } = years[at]!;
 
   return c.html(
     <Layout
@@ -88,7 +88,7 @@ calendarRoute.get("/calendar/:year{[0-9]{4}}", async (c) => {
       description={
         titled
           ? `${episodesText(titled)} of Martha Stewart's television shows from ${year}, by broadcast day: ${list.format(view.shows.map((s) => s.name))}.`
-          : `${inferred} inferred broadcast days of The Martha Stewart Show in ${year}.`
+          : `${untitled} broadcast days of The Martha Stewart Show in ${year}, placed by its season calendar.`
       }
       canonical={canonical(`/calendar/${year}`)}
       jsonLd={[
@@ -104,7 +104,7 @@ calendarRoute.get("/calendar/:year{[0-9]{4}}", async (c) => {
         <PageHead crumbs={[{ label: "Calendar", href: "/calendar" }, { label: String(year) }]} title={String(year)} />
         <p class="cal-today">
           <a href={`/today/${monthDaySlug(today)}`}>On this day, {monthDayName(today)}</a>:{" "}
-          {onThisDay.episodes.length ? `${episodesText(onThisDay.episodes.length)} across the years` : "no titled episode in any year"}
+          {onThisDay.episodes.length ? `${episodesText(onThisDay.episodes.length)} across the years` : "no known episode in any year"}
         </p>
         <div class="cal-step">
           {previous ? <a class="button button--quiet" href={`/calendar/${previous.year}`} rel="prev">{previous.year}</a> : <span></span>}
@@ -139,7 +139,7 @@ const TodayPanel: FC<{ today: MonthDay; onThisDay: OnThisDay; dayCounts: Map<str
         </ul>
       ) : (
         <p>
-          No episode with a title on record aired on {monthDayName(today)}. The nearest days are{" "}
+          No known episode in the archive is dated {monthDayName(today)}. The nearest days are{" "}
           {near.map((d, i) => (
             <>
               {i > 0 && " and "}
@@ -159,7 +159,7 @@ const YearNav: FC<{ years: YearCount[]; current: number }> = ({ years, current }
     <nav aria-label="Year" class="cal-years">
       {decades.map((d) => (
         <div class="cal-years__row">
-          <h3>{d}s</h3>
+          <p>{d}s</p>
           <ul>
             {years
               .filter((y) => y.year >= d && y.year < d + 10)
@@ -180,7 +180,7 @@ const YearNav: FC<{ years: YearCount[]; current: number }> = ({ years, current }
 const FIRST_UNDATED = 9;
 
 const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> = ({ year, view, heading: H }) => {
-  const { days, inferred, undated, shows } = view;
+  const { days, untitled, undated, shows } = view;
   const months = MONTH_NAMES.map((name, i) => {
     const prefix = `${year}-${String(i + 1).padStart(2, "0")}`;
     const titled = [...days].filter(([iso]) => iso.startsWith(prefix));
@@ -189,16 +189,18 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
       month: i + 1,
       titled,
       episodes: titled.reduce((n, [, eps]) => n + eps.length, 0),
-      inferred: [...inferred].filter((iso) => iso.startsWith(prefix)).length,
+      untitled: [...untitled].filter((iso) => iso.startsWith(prefix)).length,
     };
   });
-  const full = months.filter((m) => m.episodes || m.inferred);
-  const empty = months.filter((m) => !m.episodes && !m.inferred);
-  const dated = [...days.values()].reduce((n, eps) => n + eps.length, 0);
+  const full = months.filter((m) => m.episodes || m.untitled);
+  const empty = months.filter((m) => !m.episodes && !m.untitled);
+  const placed = [...days.values()].flat();
+  const guessed = placed.filter((e) => e.inferred).length;
   const summary = [
-    dated ? `${episodesText(dated)} with a title and a broadcast day` : "",
+    placed.length > guessed ? `${episodesText(placed.length - guessed)} with a known broadcast day` : "",
+    guessed ? `${guessed} with an inferred day` : "",
     undated.length ? `${undated.length.toLocaleString("en-US")} with only the year on record` : "",
-    inferred.size ? `${inferred.size} inferred broadcast ${inferred.size === 1 ? "day" : "days"}` : "",
+    untitled.size ? `${untitled.size} ${untitled.size === 1 ? "broadcast" : "broadcasts"} without a title` : "",
   ].filter(Boolean);
 
   return (
@@ -214,18 +216,23 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
                 <a href={`/shows/${s.slug}`}>{s.name}</a>
               </li>
             ))}
-          {inferred.size > 0 && (
+          {(guessed > 0 || untitled.size > 0) && (
             <li>
               <span class="cal-key__swatch cal-key__swatch--inferred" aria-hidden="true"></span>
-              Inferred
+              Date inferred
             </li>
           )}
         </ul>
       )}
-      {inferred.size > 0 && (
+      {untitled.size > 0 && (
         <p class="cal-note">
           Outlined days are broadcasts of The Martha Stewart Show placed by its season calendar. The dates are inferred and the titles
           are not on record. <a href="/gaps">What we don't know yet</a>
+        </p>
+      )}
+      {guessed > 0 && (
+        <p class="cal-note">
+          Days outlined in a show's color link to a program whose date is inferred from its program code. No listing states the day.
         </p>
       )}
       <div class="cal-months">
@@ -235,7 +242,7 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
             <Month year={year} month={m.month} name={m.name} view={view} />
             {m.episodes > 0 && (
               <details class="more cal-titles">
-                <summary>{m.episodes === 1 ? "1 title" : `${m.episodes} titles`}</summary>
+                <summary>{episodesText(m.episodes)}</summary>
                 <ol>
                   {m.titled.map(([iso, eps]) =>
                     eps.map((e) => (
@@ -305,18 +312,18 @@ const Month: FC<{ year: number; month: number; name: string; view: CalendarYear 
               if (cell.kind === "pad") return <td></td>;
               const eps = view.days.get(cell.iso);
               if (eps?.length) {
-                const label = eps.length === 1 ? eps[0]!.title : `${eps.length} episodes`;
+                const guess = eps.every((e) => e.inferred);
+                const label = `${eps.length === 1 ? eps[0]!.title : `${eps.length} episodes`}${guess ? ", date inferred" : ""}`;
                 const href = eps.length === 1 ? `/episodes/${eps[0]!.id}` : `/today/${cell.iso.slice(5)}#y${year}`;
                 return (
-                  <td data-show={eps[0]!.showSlug ?? undefined} class="is-titled">
-                    <a href={href} title={label} aria-label={`${name} ${cell.day}: ${label}`}>
+                  <td data-show={eps[0]!.showSlug ?? undefined} class={guess ? "is-titled is-guess" : "is-titled"}>
+                    <a href={href} title={label} aria-label={`${name} ${cell.day}: ${label}`} data-count={eps.length > 1 ? String(eps.length) : undefined}>
                       {cell.day}
-                      {eps.length > 1 && <small>{eps.length}</small>}
                     </a>
                   </td>
                 );
               }
-              return view.inferred.has(cell.iso) ? (
+              return view.untitled.has(cell.iso) ? (
                 <td class="is-inferred">
                   <span>
                     {cell.day}
