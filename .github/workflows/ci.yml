@@ -13,19 +13,18 @@ jobs:
         with: { version: 9 }
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: pnpm
-      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:budgets
       - run: pnpm build
 
-  # Browser checks against a real server and database: op scripts (tests/ops)
-  # and axe. Not required yet; make it required once it has run green a while.
+  # Checks against a real server and database: queries and import, op scripts
+  # (tests/ops) and axe.
   browser:
     runs-on: ubuntu-latest
-    continue-on-error: true
     services:
       postgres:
         image: postgres:16
@@ -47,12 +46,13 @@ jobs:
         with: { version: 9 }
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: pnpm
-      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm install --frozen-lockfile
       - run: pnpm db:migrate
       - run: pnpm data:import
       - run: node scripts/mst-persist-entities.mjs
+      - run: pnpm test:db
       - run: npx playwright install --with-deps chromium
       - name: Start the server
         run: |

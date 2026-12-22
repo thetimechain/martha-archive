@@ -1,28 +1,25 @@
 # syntax=docker/dockerfile:1.7
-ARG NODE_VERSION=20.18.0
+ARG NODE_VERSION=22
 
 FROM node:${NODE_VERSION}-alpine AS base
 WORKDIR /app
 
+# pnpm comes from npm because corepack's signature check fails on this image.
+# The major version matches pnpm-lock.yaml (lockfileVersion 9) and CI.
 FROM base AS deps
-COPY package.json ./
-# Use npm — corepack pnpm signing fails on this image, and we don't need
-# pnpm's hoisting for a single-package app.
-RUN npm install --no-audit --no-fund
+RUN npm install -g pnpm@9.15.9
+COPY package.json pnpm-lock.yaml .npmrc ./
+RUN pnpm install --frozen-lockfile
 
-FROM base AS build
-COPY --from=deps /app/node_modules ./node_modules
+FROM deps AS build
 COPY . .
-RUN npm run build
+RUN pnpm run build
 
-FROM base AS prune
-COPY --from=build /app/package.json ./
-COPY --from=build /app/node_modules ./node_modules
-RUN npm prune --omit=dev --no-audit --no-fund
+FROM deps AS prune
+RUN pnpm prune --prod
 
-FROM node:${NODE_VERSION}-alpine AS runtime
+FROM base AS runtime
 ENV NODE_ENV=production
-WORKDIR /app
 RUN addgroup -S app && adduser -S app -G app
 COPY --from=prune --chown=app:app /app/node_modules ./node_modules
 COPY --from=build --chown=app:app /app/dist ./dist

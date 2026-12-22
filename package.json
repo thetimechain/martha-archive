@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "dev": "tsx watch src/server.tsx",
@@ -21,6 +21,7 @@
     "import:verify": "tsx src/import/verify.ts",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
+    "test:db": "DB_TESTS=1 vitest run tests/unit/db.test.ts",
     "data:regrade": "tsx src/import/regrade.ts",
     "test:budgets": "tsx tools/budgets.ts",
     "test:ops": "tsx tools/run-ops.ts",
@@ -28,25 +29,26 @@
     "driver": "tsx tools/driver.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.7",
+    "@hono/node-server": "^2.1.13",
     "dotenv": "^16.4.5",
-    "drizzle-orm": "^0.36.4",
-    "hono": "^4.6.10",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.27",
     "lru-cache": "^11.0.2",
     "marked": "^14.1.3",
     "pino": "^9.5.0",
     "postgres": "^3.4.5",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@types/node": "^22.10.1",
-    "drizzle-kit": "^0.28.1",
+    "drizzle-kit": "^0.31.11",
     "pino-pretty": "^11.3.0",
     "playwright": "1.63.0",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "pnpm": {
     "overrides": {
