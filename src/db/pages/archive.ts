@@ -18,9 +18,9 @@ export type ArchiveFacets = { shows: Facet[]; seasons: Facet[]; years: Facet[]; 
 const folded = (value: any) => sql`translate(lower(${value}), ${FOLD.from}, ${FOLD.to})`;
 const and = (parts: any[]) => parts.reduce((a, b) => sql`${a} AND ${b}`);
 // Linked through a person, not named by the episode's own record.
-const namedPlace = sql`m.slug <> ALL(${sql.array(Object.keys(DERIVED_PLACES))}::text[])`;
+const namedPlace = sql`m.slug <> ALL(${Object.keys(DERIVED_PLACES)}::text[])`;
 const rundown = sql`(SELECT max(i.description) FROM mst_collection_items i WHERE i.vhx_id = e.mst_vhx_id)`;
-const lower = (list: string[]) => sql.array(list.map((s) => s.toLowerCase()));
+const lower = (list: string[]) => list.map((s) => s.toLowerCase());
 
 // ─── Search ───
 
@@ -111,7 +111,7 @@ type Found = { ids: string[] | null; topics: string[][] };
 /** FROM and WHERE for a query. Facets leave out their own filter so the other choices stay visible. */
 function scope(p: ArchiveQuery, { ids, topics }: Found, omit?: Omit) {
   const parts: any[] = [sql`TRUE`];
-  if (p.show.length && omit !== "show") parts.push(sql`e.show_slug = ANY(${sql.array(p.show)}::text[])`);
+  if (p.show.length && omit !== "show") parts.push(sql`e.show_slug = ANY(${p.show}::text[])`);
   if (p.season !== undefined && omit !== "season" && omit !== "show") parts.push(sql`e.season = ${p.season}`);
   if (p.year !== undefined && omit !== "year") parts.push(sql`e.air_year = ${p.year}`);
   if (p.confidence && omit !== "confidence") parts.push(sql`e.grade = ${p.confidence}`);
@@ -120,10 +120,10 @@ function scope(p: ArchiveQuery, { ids, topics }: Found, omit?: Omit) {
     parts.push(sql`(EXISTS (SELECT 1 FROM episode_guests g WHERE g.episode_id = e.id AND g.name ILIKE ${name})
       OR EXISTS (SELECT 1 FROM mst_episode_entities x JOIN mst_entities m ON m.slug = x.entity_slug WHERE x.episode_id = e.id AND m.entity_type = 'person' AND m.name ILIKE ${name}))`);
   }
-  for (const t of topics) parts.push(sql`e.id = ANY(${sql.array(t)}::text[])`);
+  for (const t of topics) parts.push(sql`e.id = ANY(${t}::text[])`);
   if (p.theme.length) parts.push(sql`(SELECT count(DISTINCT lower(theme)) FROM episode_themes s WHERE s.episode_id = e.id AND lower(s.theme) = ANY(${lower(p.theme)}::text[])) = ${p.theme.length}`);
   if (p.tag.length) parts.push(sql`(SELECT count(DISTINCT lower(tag)) FROM episode_tags s WHERE s.episode_id = e.id AND lower(s.tag) = ANY(${lower(p.tag)}::text[])) = ${p.tag.length}`);
-  const from = ids ? sql`FROM episodes e JOIN unnest(${sql.array(ids)}::text[]) WITH ORDINALITY AS hit(id, place) ON hit.id = e.id` : sql`FROM episodes e`;
+  const from = ids ? sql`FROM episodes e JOIN unnest(${ids}::text[]) WITH ORDINALITY AS hit(id, place) ON hit.id = e.id` : sql`FROM episodes e`;
   return sql`${from} LEFT JOIN shows s ON s.slug = e.show_slug WHERE ${and(parts)}`;
 }
 
@@ -185,7 +185,7 @@ export async function fetchArchiveFacets(p: ArchiveQuery, found: Found): Promise
 export async function fetchRowNotes(rows: ArchiveRow[], q: string | undefined): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!rows.length) return out;
-  const ids = sql.array(rows.map((r) => r.id));
+  const ids = rows.map((r) => r.id);
   const [directory, credits] = await Promise.all([
     fetchDirectory(),
     sql<{ id: string; kind: "person" | "place" | "recipe"; name: string }[]>`
@@ -292,7 +292,7 @@ export async function fetchOpeningEpisode(month: number, day: number, year: numb
     WITH near AS (
       SELECT e.id, abs(EXTRACT(DOY FROM make_date(2000, EXTRACT(MONTH FROM e.air_date)::int, EXTRACT(DAY FROM e.air_date)::int))
         - EXTRACT(DOY FROM make_date(2000, ${month}::int, ${day}::int))) AS days
-      FROM episodes e WHERE e.id = ANY(${sql.array(REVIEWED)}::text[]) AND e.photo_url IS NOT NULL AND e.air_precision = 'day'
+      FROM episodes e WHERE e.id = ANY(${REVIEWED}::text[]) AND e.photo_url IS NOT NULL AND e.air_precision = 'day'
     )
     SELECT ${HOME_COLUMNS} FROM near JOIN episodes e ON e.id = near.id LEFT JOIN shows s ON s.slug = e.show_slug
     ORDER BY least(near.days, 366 - near.days), md5(e.id || ${String(year)}::text) LIMIT 1`;

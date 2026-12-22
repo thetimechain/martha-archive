@@ -398,7 +398,7 @@ export function mergedCollection(slug: string): string | null {
   return KEPT.get(slug) ?? null;
 }
 
-const members = (slug: string) => sql.array([slug, ...(MERGED[slug] ?? [])]);
+const members = (slug: string) => [slug, ...(MERGED[slug] ?? [])];
 
 /** The playlists a reader can open, each with the videos it holds. */
 export const fetchCollections = keepFresh(loadCollections, TTL);
