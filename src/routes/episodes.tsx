@@ -71,7 +71,7 @@ episodesRoute.get("/episodes", async (c) => {
 
   let meta: string | null = null;
   if (count.untitled && titled)
-    meta = `${n(titled)} have titles on record. The other ${n(count.untitled)} are broadcasts known only from the season calendar, listed last.`;
+    meta = `${n(titled)} are known programs. The other ${n(count.untitled)} are broadcasts known only from the season calendar, listed last.`;
   else if (count.untitled) meta = "These broadcasts are known only from the season calendar. Their dates are inferred and their titles are not on record.";
   else if (p.confidence && count.total) meta = GRADE_TEXT[p.confidence];
 

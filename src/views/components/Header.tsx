@@ -11,8 +11,8 @@ export const SECTIONS: { id: Section; href: string; label: string }[] = [
   { id: "calendar", href: "/calendar", label: "Calendar" },
 ];
 
-export const SearchForm: FC<{ id: string; q?: string; class?: string; placeholder?: string }> = ({ id, q, class: cls, placeholder }) => (
-  <form class={`search ${cls ?? ""}`} action="/episodes" method="get" role="search">
+export const SearchForm: FC<{ id: string; q?: string; class?: string; placeholder?: string; label?: string }> = ({ id, q, class: cls, placeholder, label }) => (
+  <form class={`search ${cls ?? ""}`} action="/episodes" method="get" role="search" aria-label={label ?? "Site"}>
     <label class="visually-hidden" for={id}>
       Search the archive
     </label>

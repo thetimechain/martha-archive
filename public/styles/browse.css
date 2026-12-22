@@ -33,8 +33,6 @@
 .show-row__facts img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--dove); margin-bottom: 0.6rem; }
 
 /* ─── One show ─── */
-.show-head { border-top: 6px solid var(--show); margin-top: var(--space-3); }
-.show-head .page-head { padding-top: var(--space-2); }
 .show-count { margin: 0; max-width: 42rem; color: var(--text-secondary); }
 .seasons { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: var(--space-3); }
 .season { min-width: 0; display: flex; flex-direction: column; }

@@ -1,76 +1,10 @@
 /* ─── Filter sidebar ─── */
-.filter-sidebar {
-  background: var(--page-cream);
-  padding: var(--space-3) 0;
-  border-right: var(--hairline);
-  padding-right: var(--space-4);
-}
-.filter-sidebar h2 {
-  font-family: var(--font-smallcap);
-  font-size: var(--size-eyebrow);
-  letter-spacing: var(--track-eyebrow);
-  text-transform: uppercase;
-  color: var(--body-text);
-  margin: 0 0 var(--space-2);
-}
-.filter-section { padding: var(--space-3) 0; border-bottom: var(--hairline); }
-.filter-section:last-child { border-bottom: 0; }
-.filter-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.filter-list label { display: flex; gap: var(--space-1); align-items: baseline; font-size: var(--size-caption); cursor: pointer; }
-.filter-list .count { color: var(--text-secondary); font-style: italic; }
-.filter-list a { text-decoration: none; }
-.filter-list a:hover { color: var(--terracotta); }
-.filter-list a[data-active="true"] { color: var(--terracotta); text-decoration: underline; text-decoration-thickness: 0.5px; }
 
 /* ─── Sort bar ─── */
-.sort-bar { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: var(--hairline); margin-bottom: var(--space-3); }
-.sort-bar label { font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-secondary); }
-.sort-bar select { width: auto; min-width: 12rem; background: transparent; border-bottom: var(--hairline); }
-.sort-bar .results-count { margin-left: auto; font-style: italic; color: var(--text-secondary); font-size: var(--size-caption); }
 
 /* ─── Pagination ─── */
-.pagination {
-  display: flex;
-  gap: var(--space-2);
-  align-items: baseline;
-  justify-content: center;
-  padding: var(--space-4) 0;
-  border-top: var(--hairline);
-  margin-top: var(--space-5);
-}
-.pagination a, .pagination span {
-  font-family: var(--font-display);
-  font-size: var(--size-body);
-  text-decoration: none;
-  padding: var(--space-1) var(--space-2);
-}
-.pagination a:hover { color: var(--terracotta); }
-.pagination .current { border-bottom: var(--hairline-bold); }
-.pagination .disabled { color: var(--text-secondary); }
-.pagination .sep { color: var(--text-secondary); padding: 0; }
 
 /* ─── Tag cloud ─── */
-.tag-cloud {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-  padding: var(--space-3) 0;
-  border-bottom: var(--hairline);
-  margin-bottom: var(--space-3);
-}
-.tag-cloud a {
-  font-family: var(--font-body);
-  font-style: italic;
-  font-size: var(--size-caption);
-  text-decoration: none;
-  color: var(--text-secondary);
-}
-.tag-cloud a[data-active="true"] { color: var(--terracotta); }
-.tag-cloud a:hover { color: var(--body-text); }
-.tag-cloud .tag-w-1 { font-size: 0.8125rem; }
-.tag-cloud .tag-w-2 { font-size: 0.9375rem; }
-.tag-cloud .tag-w-3 { font-size: 1.0625rem; color: var(--body-text); }
-.tag-cloud .tag-w-4 { font-size: 1.25rem; color: var(--body-text); }
 
 /* ─── Palette swatch ─── */
 .palette-swatch { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -104,81 +38,26 @@
 .episode-detail { padding: var(--space-5) 0; max-width: var(--measure-prose); margin: 0 auto; }
 .episode-detail .eyebrow { margin-bottom: var(--space-2); }
 .episode-detail h1 { font-family: var(--font-display); font-size: var(--size-display); font-weight: 400; line-height: var(--lh-display); margin: 0 0 var(--space-2); }
-.episode-detail .air-date { color: var(--text-secondary); margin: 0 0 var(--space-3); font-style: italic; }
 .episode-detail .description { font-size: var(--size-body); line-height: var(--lh-body); margin: 0 0 var(--space-4); }
 .episode-detail h2 { font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--body-text); margin: var(--space-4) 0 var(--space-2); }
 .episode-detail ul { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
 .episode-detail li { padding: var(--space-1) 0; border-bottom: var(--hairline); }
 .episode-detail li:last-child { border-bottom: 0; }
-.episode-detail .item-note { color: var(--text-secondary); font-style: italic; font-size: var(--size-caption); margin-left: var(--space-1); }
 .episode-detail .sources li { font-size: var(--size-caption); word-break: break-all; }
 
-.prev-next { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) 0 0; border-top: var(--hairline); margin-top: var(--space-5); }
-.prev-next .nav-direction { font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-secondary); display: block; margin-bottom: var(--space-1); }
-.prev-next a { text-decoration: none; max-width: 45%; }
-.prev-next a:hover { color: var(--terracotta); }
-.prev-next .placeholder { color: var(--text-secondary); max-width: 45%; }
-
 /* ─── Segment grid ─── */
-.segment-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); margin: var(--space-3) 0; }
-@media (max-width: 700px) { .segment-grid { grid-template-columns: 1fr; } }
 .segment {
   display: flex; flex-direction: column; gap: var(--space-1);
   padding: var(--space-2); border-top: var(--hairline-bold);
 }
-.segment .numeral { font-family: var(--font-display); font-size: var(--size-display); color: var(--text-secondary); line-height: 1; }
 .segment .title { font-family: var(--font-display); font-size: var(--size-h3); }
 .segment .kind { font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-secondary); }
 
 /* ─── Calendar ─── */
-.calendar-years { display: flex; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-3) 0; border-bottom: var(--hairline); margin-bottom: var(--space-4); }
-.calendar-years a { font-family: var(--font-display); text-decoration: none; padding: var(--space-1) var(--space-2); }
-.calendar-years a[data-active="true"] { border-bottom: var(--hairline-bold); color: var(--terracotta); }
-.calendar-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-5); }
-@media (max-width: 1100px) { .calendar-months { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 700px) { .calendar-months { grid-template-columns: 1fr; } }
-.calendar-month h3 { font-family: var(--font-display); font-size: var(--size-h2); margin: 0 0 var(--space-2); }
-.calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.calendar-grid .dow {
-  font-family: var(--font-smallcap);
-  font-size: 0.625rem;
-  letter-spacing: var(--track-eyebrow);
-  text-transform: uppercase;
-  color: var(--text-secondary);
-  text-align: center;
-  padding-bottom: var(--space-1);
-}
-.calendar-cell {
-  aspect-ratio: 1;
-  display: grid; place-items: center;
-  font-family: var(--font-body);
-  font-size: var(--size-caption);
-  color: var(--mid-gray);
-}
-.calendar-cell.pad { color: transparent; background: transparent; }
-.calendar-cell.has-episode { background: var(--araucana-eggshell-blue); color: var(--body-text); }
-.calendar-cell.has-episode a { text-decoration: none; color: inherit; display: grid; place-items: center; width: 100%; height: 100%; }
-.calendar-cell.has-episode:hover { background: var(--terracotta); color: var(--page-cream); }
 
 /* ─── Show landing ─── */
-.show-hero { padding: var(--space-5) 0 var(--space-4); }
-.show-hero h1 { font-family: var(--font-display); font-size: var(--size-display); font-weight: 400; margin: 0 0 var(--space-2); }
-.show-hero .lede { max-width: var(--measure-prose); font-size: var(--size-body); line-height: var(--lh-body); }
-.show-hero .meta { font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-secondary); margin-bottom: var(--space-2); }
-.seasons-table { width: 100%; border-collapse: collapse; margin: var(--space-3) 0; }
-.seasons-table th, .seasons-table td { padding: var(--space-2) var(--space-3) var(--space-2) 0; border-bottom: var(--hairline); text-align: left; }
-.seasons-table th { font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-secondary); font-weight: 400; }
-.seasons-table td a { text-decoration: none; }
-.seasons-table td a:hover { color: var(--terracotta); }
-.completeness-bar { display: inline-block; width: 8rem; height: 4px; background: var(--rule); position: relative; vertical-align: middle; }
-.completeness-bar .fill { display: block; height: 100%; background: var(--hosta); }
 
 /* ─── Empty + 404 ─── */
-.empty-state { padding: var(--space-6) 0; text-align: left; max-width: var(--measure-prose); margin: 0 auto; }
-.empty-state h2 { font-family: var(--font-display); font-size: var(--size-display); margin: 0 0 var(--space-2); }
-.empty-state p { color: var(--text-secondary); font-style: italic; }
-.not-found { padding: var(--space-6) 0; max-width: var(--measure-prose); margin: 0 auto; }
-.not-found h1 { font-family: var(--font-display); font-size: var(--size-display); margin: var(--space-3) 0 var(--space-3); }
 
 /* ─── Gaps / prose column ─── */
 .prose-column { max-width: var(--measure-prose); margin: 0 auto; padding: var(--space-5) 0; }
@@ -202,16 +81,8 @@
 .type-ramp .key { font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-secondary); }
 
 /* ─── Confidence badge ─── */
-.confidence-badge { display: inline-block; font-family: var(--font-smallcap); font-size: var(--size-eyebrow); letter-spacing: var(--track-eyebrow); text-transform: uppercase; padding: 2px var(--space-1); border: var(--hairline); }
-.confidence-badge--confirmed { color: var(--hosta-text); border-color: var(--hosta); }
-.confidence-badge--partial { color: var(--russet-text); border-color: var(--russet); }
-.confidence-badge--inferred { color: var(--text-secondary); }
 
 /* Record grades (src/lib/honesty.ts) */
-.confidence-badge--single { color: var(--link); border-color: var(--skylands-blue); }
 .notice { background: var(--buttermilk); border-left: 3px solid var(--putty); padding: var(--space-2) var(--space-3); margin: var(--space-3) 0; max-width: 40rem; }
-.segment-list { list-style: decimal; padding-left: 1.5rem; margin: var(--space-2) 0 var(--space-3); }
-.segment-list li { margin-bottom: 0.25rem; }
 .record { margin-top: var(--space-3); }
 .record h2 { font-size: var(--size-eyebrow); letter-spacing: 0.14em; text-transform: uppercase; font-weight: 400; }
-.calendar-cell.has-episode.is-inferred { background: transparent; box-shadow: inset 0 0 0 1px var(--araucana-eggshell-blue); color: var(--text-secondary); }
