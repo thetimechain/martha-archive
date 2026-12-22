@@ -8,7 +8,7 @@ const budgets = JSON.parse(readFileSync(join(ROOT, "budgets.json"), "utf8")) as 
 const gz = (...files: string[]) => files.reduce((n, f) => n + gzipSync(readFileSync(join(PUB, f)), { level: 9 }).length, 0)
 
 const measured: Record<string, number> = {
-  "css.site": gz("styles/tokens.css", "styles/base.css", "styles/typography.css", "styles/components.css", "styles/layout.css"),
+  "css.site": gz("styles/tokens.css", "styles/base.css", "styles/typography.css", "styles/components.css", "styles/layout.css", "styles/site.css"),
   "css.atlas": gz("styles/places-map.css"),
   "css.mobile": gz("m/style.css"),
   "js.episodes-island": gz("episodes-island.js"),
