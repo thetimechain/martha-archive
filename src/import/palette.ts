@@ -1,8 +1,6 @@
 import { marked } from "marked";
 import type { PaletteColorInsert } from "../db/schema.js";
 
-type Tokens = ReturnType<typeof marked.lexer>;
-
 export function extractPalettesFromMarkdown(md: string): PaletteColorInsert[] {
   const tokens = marked.lexer(md);
   let currentH2 = "";
