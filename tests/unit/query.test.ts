@@ -42,6 +42,20 @@ describe("parseEpisodeQuery", () => {
   });
 });
 
+describe("parseEpisodeQuery on hostile input", () => {
+  it("reads every grade through the confidence param", () => {
+    for (const g of ["confirmed", "single", "partial", "inferred"]) expect(parseEpisodeQuery({ confidence: g }).confidence).toBe(g);
+  });
+  it("counts a repeated value once", () => {
+    expect(parseEpisodeQuery({ topic: ["baking", "baking"], tag: "pie,pie" })).toMatchObject({ topic: ["baking"], tag: ["pie"] });
+  });
+  it("drops numbers out of range and strips NUL", () => {
+    const p = parseEpisodeQuery({ show: "msl", year: "99999999999", season: "99999999999", page: "9".repeat(30), q: "a\0b", guest: "\0" });
+    expect(p).toMatchObject({ year: undefined, season: undefined, q: "ab", guest: undefined });
+    expect(p.page).toBeLessThanOrEqual(100_000);
+  });
+});
+
 describe("calcLastPage", () => {
   it("returns 1 for empty results", () => {
     expect(calcLastPage(0, 24)).toBe(1);

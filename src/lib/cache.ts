@@ -5,16 +5,23 @@ export const apiCache = new LRUCache<string, object>({
   ttl: 1000 * 60 * 5,
 });
 
-export function canonicalizeQuery(input: Record<string, string | string[] | undefined>): string {
-  const entries: Array<[string, string]> = [];
-  for (const [k, v] of Object.entries(input)) {
-    if (v === undefined) continue;
-    if (Array.isArray(v)) {
-      for (const item of v.slice().sort()) entries.push([k, item]);
-    } else {
-      entries.push([k, v]);
-    }
-  }
-  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return entries.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+/**
+ * Keeps one async value for `ttlMs`. Callers that arrive during a fetch share it, and a failed
+ * fetch is not kept.
+ */
+export function memoizeWithTtl<T>(fn: () => Promise<T>, ttlMs: number): () => Promise<T> {
+  let kept: { value: T; until: number } | null = null;
+  let pending: Promise<T> | null = null;
+  return () => {
+    if (kept && kept.until > Date.now()) return Promise.resolve(kept.value);
+    pending ??= fn()
+      .then((value) => {
+        kept = { value, until: Date.now() + ttlMs };
+        return value;
+      })
+      .finally(() => {
+        pending = null;
+      });
+    return pending;
+  };
 }

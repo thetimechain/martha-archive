@@ -1,55 +1,43 @@
-import { Hono } from "hono";
-import { createHash } from "node:crypto";
-import { createGzip } from "node:zlib";
-import { Readable } from "node:stream";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+import { Hono, type Context } from "hono";
+import { etag } from "hono/etag";
 import { fetchEpisodePage, fetchLastImport, fetchRowCounts } from "../db/queries.js";
-import { parseEpisodeQuery, calcLastPage } from "../lib/query.js";
-import { apiCache, canonicalizeQuery } from "../lib/cache.js";
-import { apiRateLimit } from "../middleware/rate-limit.js";
+import { buildHref, parseEpisodeQuery, calcLastPage } from "../lib/query.js";
+import { apiCache, memoizeWithTtl } from "../lib/cache.js";
+import { logger } from "../lib/logger.js";
+import { rateLimit } from "../middleware/rate-limit.js";
 import { sql } from "../db/client.js";
 
 export const apiRoute = new Hono();
 
-apiRoute.use("/api/*", apiRateLimit);
+apiRoute.use("/api/*", rateLimit({ burst: 60, perSecond: 1 }));
+
+// Hashes the body, so the tag changes whenever the answer does.
+apiRoute.use("/api/episodes", etag({ weak: true }));
 
 apiRoute.get("/api/episodes", async (c) => {
-  const raw = c.req.queries() as Record<string, string[] | undefined>;
-  const flat: Record<string, string | string[] | undefined> = {};
-  for (const k of Object.keys(raw)) {
-    const v = raw[k];
-    flat[k] = v && v.length === 1 ? v[0] : v;
-  }
-  const params = parseEpisodeQuery(flat);
-
-  const canonical = canonicalizeQuery(flat as any);
-  const cacheKey = `api:episodes:${canonical}`;
-  const cached = apiCache.get(cacheKey) as { body: unknown; etag: string } | undefined;
-  let payload: any;
-  if (cached) {
-    if (c.req.header("If-None-Match") === cached.etag) {
-      c.header("ETag", cached.etag);
-      return c.body(null, 304);
-    }
-    payload = cached.body;
-  } else {
-    const result = await fetchEpisodePage(params);
-    const lastImport = await fetchLastImport();
+  const params = parseEpisodeQuery(c.req.queries());
+  const cacheKey = buildHref(params);
+  let payload = apiCache.get(cacheKey);
+  if (!payload) {
+    const [result, lastImport] = await Promise.all([fetchEpisodePage(params), fetchLastImport()]);
     payload = {
-      episodes: result.episodes.map((e: any) => ({
+      episodes: result.episodes.map((e) => ({
         id: e.id,
         title: e.title,
-        show_slug: e.show_slug ?? e.showSlug,
-        show_name: e.show_name ?? e.showName,
+        show_slug: e.show_slug,
+        show_name: e.show_name,
         season: e.season,
-        episode_number: e.is_placeholder ? null : (e.episode_number ?? e.episodeNumber),
-        air_date: (e.air_precision ?? e.airPrecision) === "year" ? null : (e.air_date ?? e.airDate),
-        air_year: e.air_year ?? e.airYear,
-        air_precision: e.air_precision ?? e.airPrecision,
+        episode_number: e.is_placeholder ? null : e.episode_number,
+        air_date: e.air_precision === "year" ? null : e.air_date,
+        air_year: e.air_year,
+        air_precision: e.air_precision,
         description: e.description,
         confidence: e.confidence,
-        grade: e.grade ?? null,
-        untitled: !!e.is_placeholder,
-        single_source: e.single_source ?? e.singleSource,
+        grade: e.grade,
+        untitled: e.is_placeholder,
+        single_source: e.single_source,
       })),
       total: result.total,
       page: params.page,
@@ -58,13 +46,9 @@ apiRoute.get("/api/episodes", async (c) => {
       facets: result.facets,
       import_run_id: lastImport?.id ?? null,
     };
-    const etag = `W/"${createHash("sha1").update(`${lastImport?.id ?? 0}:${canonical}`).digest("hex")}"`;
-    apiCache.set(cacheKey, { body: payload, etag });
-    c.header("ETag", etag);
+    apiCache.set(cacheKey, payload);
   }
-
   c.header("Cache-Control", "public, max-age=60");
-  c.header("Content-Type", "application/json; charset=utf-8");
   return c.json(payload);
 });
 
@@ -100,10 +84,11 @@ apiRoute.get("/api/places/:slug", async (c) => {
 
 apiRoute.get("/health", (c) => c.json({ ok: true, ts: Date.now() }));
 
-apiRoute.get("/health/db", async (c) => {
+const databaseHealth = async (c: Context) => {
   try {
-    const counts = await fetchRowCounts();
-    const lastImport = await fetchLastImport();
+    // The counts are held for a few minutes, so ask the database something now.
+    await sql`SELECT 1`;
+    const [counts, lastImport] = await Promise.all([fetchRowCounts(), fetchLastImport()]);
     return c.json({
       status: "ok",
       db: "ok",
@@ -112,25 +97,12 @@ apiRoute.get("/health/db", async (c) => {
       import_run_id: lastImport?.id ?? null,
     });
   } catch (e) {
-    return c.json({ status: "degraded", db: "unreachable", error: (e as Error).message }, 503);
+    logger.error({ err: (e as Error).message }, "database health check failed");
+    return c.json({ status: "degraded", db: "unreachable" }, 503);
   }
-});
-
-apiRoute.get("/api/health", async (c) => {
-  try {
-    const counts = await fetchRowCounts();
-    const lastImport = await fetchLastImport();
-    return c.json({
-      status: "ok",
-      db: "ok",
-      last_import_at: lastImport?.finishedAt?.toISOString() ?? null,
-      row_counts: counts,
-      import_run_id: lastImport?.id ?? null,
-    });
-  } catch (e) {
-    return c.json({ status: "degraded", db: "unreachable", error: (e as Error).message }, 503);
-  }
-});
+};
+apiRoute.get("/health/db", databaseHealth);
+apiRoute.get("/api/health", databaseHealth);
 
 // ---------------------------------------------------------------------------
 // GET /api/episodes/compact
@@ -138,33 +110,7 @@ apiRoute.get("/api/health", async (c) => {
 // In-memory cache (10 min). Gzip when client sends Accept-Encoding: gzip.
 // ---------------------------------------------------------------------------
 
-const COMPACT_TTL_MS = 10 * 60 * 1000; // 10 minutes
-
-type CompactCache = { ts: number; raw: ArrayBuffer; gzipped: ArrayBuffer };
-let compactCache: CompactCache | null = null;
-
-async function gzipToArrayBuffer(buf: Buffer): Promise<ArrayBuffer> {
-  return new Promise((resolve, reject) => {
-    const gz = createGzip();
-    const chunks: Buffer[] = [];
-    gz.on("data", (chunk: Buffer) => chunks.push(chunk));
-    gz.on("end", () => {
-      const combined = Buffer.concat(chunks);
-      // Copy into a plain ArrayBuffer so the generic is ArrayBuffer, not ArrayBufferLike
-      const ab = combined.buffer.slice(combined.byteOffset, combined.byteOffset + combined.byteLength);
-      resolve(ab);
-    });
-    gz.on("error", reject);
-    Readable.from(buf).pipe(gz);
-  });
-}
-
-async function getCompactPayload(): Promise<CompactCache> {
-  const now = Date.now();
-  if (compactCache && now - compactCache.ts < COMPACT_TTL_MS) {
-    return compactCache;
-  }
-
+const compactPayload = memoizeWithTtl(async () => {
   const rows = await sql`
     SELECT e.id, e.show_slug, e.show_name, e.season,
            CASE WHEN e.is_placeholder THEN NULL ELSE e.episode_number END AS episode_number,
@@ -180,26 +126,16 @@ async function getCompactPayload(): Promise<CompactCache> {
     ORDER BY e.show_slug, e.season, e.episode_number
   `;
 
-  const rawBuf = Buffer.from(JSON.stringify(rows), "utf8");
-  const raw: ArrayBuffer = rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength);
-  const gzipped = await gzipToArrayBuffer(rawBuf);
-
-  compactCache = { ts: now, raw, gzipped };
-  return compactCache;
-}
+  const raw = new Uint8Array(Buffer.from(JSON.stringify(rows)));
+  return { raw, gzipped: new Uint8Array(await promisify(gzip)(raw)) };
+}, 10 * 60 * 1000);
 
 apiRoute.get("/api/episodes/compact", async (c) => {
-  const payload = await getCompactPayload();
-
+  const { raw, gzipped } = await compactPayload();
   c.header("Content-Type", "application/json; charset=utf-8");
   c.header("Cache-Control", "public, max-age=600");
-
-  const acceptEncoding = c.req.header("Accept-Encoding") ?? "";
-  if (acceptEncoding.includes("gzip")) {
-    c.header("Content-Encoding", "gzip");
-    c.header("Vary", "Accept-Encoding");
-    return c.body(payload.gzipped);
-  }
-
-  return c.body(payload.raw);
+  c.header("Vary", "Accept-Encoding");
+  if (!(c.req.header("Accept-Encoding") ?? "").includes("gzip")) return c.body(raw);
+  c.header("Content-Encoding", "gzip");
+  return c.body(gzipped);
 });

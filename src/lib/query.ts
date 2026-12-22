@@ -1,10 +1,8 @@
-import { z } from "zod";
+import { GRADES, type Grade } from "./honesty.js";
+import { boundedInt, parsePage, parseYear, stripNul } from "./params.js";
 
 export const SORTS = ["date-desc", "date-asc", "show", "title"] as const;
 export type Sort = (typeof SORTS)[number];
-
-export const CONFIDENCES = ["confirmed", "partial", "inferred"] as const;
-export type Confidence = (typeof CONFIDENCES)[number];
 
 export type EpisodeQuery = {
   q: string | undefined;
@@ -15,57 +13,44 @@ export type EpisodeQuery = {
   theme: string[];
   guest: string | undefined;
   tag: string[];
-  confidence: Confidence | undefined;
+  /** The record's grade (see honesty.ts). The param keeps its older name. */
+  confidence: Grade | undefined;
   sort: Sort;
   page: number;
   pageSize: number;
 };
 
-function multi(v: string | string[] | undefined): string[] {
-  if (v === undefined || v === null) return [];
-  const arr = Array.isArray(v) ? v : [v];
-  return arr
-    .flatMap((s) => String(s).split(","))
-    .map((s) => s.trim())
-    .filter(Boolean);
+type Raw = string | string[] | undefined;
+
+function multi(v: Raw): string[] {
+  const values = [v ?? []].flat().flatMap((s) => stripNul(s).split(","));
+  return [...new Set(values.map((s) => s.trim()).filter(Boolean))];
 }
 
-function singleStr(v: string | string[] | undefined): string | undefined {
-  if (v === undefined) return undefined;
+function single(v: Raw): string | undefined {
   const s = Array.isArray(v) ? v[0] : v;
-  return s ? String(s).trim() || undefined : undefined;
+  return (s && stripNul(s).trim()) || undefined;
 }
 
-function intOrUndef(v: string | string[] | undefined): number | undefined {
-  const s = singleStr(v);
-  if (!s) return undefined;
-  const n = Number.parseInt(s, 10);
-  return Number.isFinite(n) ? n : undefined;
+function oneOf<T extends string>(allowed: readonly T[], v: Raw): T | undefined {
+  const s = single(v);
+  return allowed.find((a) => a === s);
 }
 
-export function parseEpisodeQuery(raw: Record<string, string | string[] | undefined>): EpisodeQuery {
-  const shows = multi(raw.show);
-  const season = shows.length === 1 ? intOrUndef(raw.season) : undefined;
-  const year = intOrUndef(raw.year);
-  const pageRaw = intOrUndef(raw.page);
-  const page = pageRaw && pageRaw > 0 ? pageRaw : 1;
-  const sortRaw = singleStr(raw.sort);
-  const sort: Sort = SORTS.includes(sortRaw as Sort) ? (sortRaw as Sort) : "date-desc";
-  const confidenceRaw = singleStr(raw.confidence);
-  const confidence = CONFIDENCES.includes(confidenceRaw as Confidence) ? (confidenceRaw as Confidence) : undefined;
-
+export function parseEpisodeQuery(raw: Record<string, Raw>): EpisodeQuery {
+  const show = multi(raw.show);
   return {
-    q: singleStr(raw.q),
-    show: shows,
-    season,
-    year,
+    q: single(raw.q),
+    show,
+    season: show.length === 1 ? (boundedInt(single(raw.season), 0, 999) ?? undefined) : undefined,
+    year: parseYear(single(raw.year)) ?? undefined,
     topic: multi(raw.topic),
     theme: multi(raw.theme),
-    guest: singleStr(raw.guest),
+    guest: single(raw.guest),
     tag: multi(raw.tag),
-    confidence,
-    sort,
-    page,
+    confidence: oneOf(GRADES, raw.confidence),
+    sort: oneOf(SORTS, raw.sort) ?? "date-desc",
+    page: parsePage(single(raw.page)),
     pageSize: 24,
   };
 }
@@ -91,18 +76,3 @@ export function buildHref(params: EpisodeQuery, overrides: Partial<EpisodeQuery>
 export function calcLastPage(total: number, pageSize: number): number {
   return Math.max(1, Math.ceil(total / pageSize));
 }
-
-export const EpisodeQuerySchema = z.object({
-  q: z.string().optional(),
-  show: z.union([z.string(), z.array(z.string())]).optional(),
-  season: z.coerce.number().int().optional(),
-  year: z.coerce.number().int().optional(),
-  topic: z.union([z.string(), z.array(z.string())]).optional(),
-  theme: z.union([z.string(), z.array(z.string())]).optional(),
-  guest: z.string().optional(),
-  tag: z.union([z.string(), z.array(z.string())]).optional(),
-  confidence: z.enum(CONFIDENCES).optional(),
-  sort: z.enum(SORTS).optional(),
-  page: z.coerce.number().int().positive().optional(),
-  partial: z.string().optional(),
-});

@@ -1,7 +1,6 @@
-import { sql as drizzleSql, eq, asc, desc } from "drizzle-orm";
+import { eq, asc, desc } from "drizzle-orm";
 import { db, sql as pg } from "./client.js";
 import {
-  episodes,
   shows,
   episodeGuests,
   episodeRecipes,
@@ -11,6 +10,9 @@ import {
   mslSegments,
   importRuns,
 } from "./schema.js";
+import { memoizeWithTtl } from "../lib/cache.js";
+import { GRADES, GRADE_LABEL, type Grade } from "../lib/honesty.js";
+import { likeContains } from "../lib/params.js";
 import type { EpisodeQuery } from "../lib/query.js";
 
 export type FacetEntry = { value: string; label: string; count: number };
@@ -52,6 +54,12 @@ export type EpisodeRow = {
   mst_match_score: string | null;
   mst_duration_seconds: number | null;
   provenance: string;
+  grade: Grade;
+  is_placeholder: boolean;
+  synopsis_generated: boolean;
+  number_disputed: boolean;
+  source_title: string | null;
+  source_description: string | null;
 };
 
 export type EpisodePageResult = {
@@ -66,13 +74,13 @@ function whereFor(p: EpisodeQuery, omit?: keyof EpisodeQuery) {
   if (p.show.length && omit !== "show") parts.push(pg`e.show_slug IN ${pg(p.show)}`);
   if (p.season !== undefined && omit !== "season") parts.push(pg`e.season = ${p.season}`);
   if (p.year !== undefined && omit !== "year") parts.push(pg`e.air_year = ${p.year}`);
-  if (p.confidence && omit !== "confidence") parts.push(pg`e.confidence = ${p.confidence}::confidence`);
+  if (p.confidence && omit !== "confidence") parts.push(pg`e.grade = ${p.confidence}`);
   if (p.q && omit !== "q") {
-    const t = `%${p.q.replace(/[%_]/g, "\\$&")}%`;
+    const t = likeContains(p.q);
     parts.push(pg`(e.title ILIKE ${t} OR e.description ILIKE ${t})`);
   }
   if (p.guest && omit !== "guest") {
-    const t = `%${p.guest}%`;
+    const t = likeContains(p.guest);
     parts.push(pg`EXISTS (SELECT 1 FROM episode_guests g WHERE g.episode_id = e.id AND g.name ILIKE ${t})`);
   }
   if (p.topic.length && omit !== "topic") {
@@ -165,11 +173,12 @@ export async function fetchFacets(p: EpisodeQuery): Promise<Facets> {
       ${tagW}
       GROUP BY et.tag ORDER BY c DESC LIMIT 60
     `,
-    pg<Array<{ confidence: string; c: number }>>`
-      SELECT e.confidence::text AS confidence, count(*)::int as c
+    pg<Array<{ grade: Grade; c: number }>>`
+      SELECT e.grade, count(*)::int as c
       FROM episodes e
       ${confW}
-      GROUP BY e.confidence ORDER BY c DESC
+      AND e.grade IS NOT NULL
+      GROUP BY e.grade
     `,
   ]);
 
@@ -192,7 +201,10 @@ export async function fetchFacets(p: EpisodeQuery): Promise<Facets> {
     topics: topicsFacet.map((r) => ({ value: r.topic, label: r.topic, count: Number(r.c) })),
     themes: themesFacet.map((r) => ({ value: r.theme, label: r.theme, count: Number(r.c) })),
     tags: tagsFacet.map((r) => ({ value: r.tag, label: r.tag, count: Number(r.c) })),
-    confidences: confidenceFacet.map((r) => ({ value: r.confidence, label: r.confidence, count: Number(r.c) })),
+    confidences: GRADES.flatMap((g) => {
+      const row = confidenceFacet.find((r) => r.grade === g);
+      return row ? [{ value: g, label: GRADE_LABEL[g], count: Number(row.c) }] : [];
+    }),
   };
 }
 
@@ -257,13 +269,13 @@ export async function fetchEpisodeDetail(id: string) {
       airPrecision: ep.air_precision,
       runtimeMinutes: ep.runtime_minutes,
       singleSource: ep.single_source,
-      grade: (ep as any).grade,
-      isPlaceholder: (ep as any).is_placeholder,
-      synopsisGenerated: (ep as any).synopsis_generated,
-      numberDisputed: (ep as any).number_disputed,
-      sourceTitle: (ep as any).source_title,
+      grade: ep.grade,
+      isPlaceholder: ep.is_placeholder,
+      synopsisGenerated: ep.synopsis_generated,
+      numberDisputed: ep.number_disputed,
+      sourceTitle: ep.source_title,
     } as any,
-    disputedWith: (ep as any).number_disputed
+    disputedWith: ep.number_disputed
       ? await pg<Array<{ id: string; title: string }>>`
           SELECT id, title FROM episodes
           WHERE show_slug = ${ep.show_slug} AND season = ${ep.season} AND episode_number = ${ep.episode_number} AND id <> ${ep.id}
@@ -341,17 +353,20 @@ export async function fetchCalendarYearsAvailable(): Promise<number[]> {
   return rows.map((r) => Number(r.y));
 }
 
-export async function fetchLastImport() {
+// Every page's footer reads these two, and they change only when an import runs.
+const FOOTER_TTL_MS = 3 * 60 * 1000;
+
+export const fetchLastImport = memoizeWithTtl(async () => {
   const rows = await db.select().from(importRuns).orderBy(desc(importRuns.id)).limit(1);
   return rows[0] ?? null;
-}
+}, FOOTER_TTL_MS);
 
 export async function fetchGradeCounts(): Promise<Record<string, number>> {
   const rows = await pg<Array<{ grade: string | null; c: number }>>`SELECT grade, count(*)::int AS c FROM episodes GROUP BY grade`;
   return Object.fromEntries(rows.map((r) => [r.grade ?? "ungraded", Number(r.c)]));
 }
 
-export async function fetchRowCounts(): Promise<Record<string, number>> {
+export const fetchRowCounts = memoizeWithTtl(async (): Promise<Record<string, number>> => {
   const r = await pg<Array<{ t: string; c: number }>>`
     SELECT 'shows' as t, count(*)::int as c FROM shows UNION ALL
     SELECT 'episodes', count(*)::int FROM episodes UNION ALL
@@ -368,15 +383,7 @@ export async function fetchRowCounts(): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const row of r) out[row.t] = Number(row.c);
   return out;
-}
-
-export async function fetchTopGuests(limit = 30) {
-  const rows = await pg<Array<{ name: string; c: number }>>`
-    SELECT name, count(*)::int as c FROM episode_guests
-    GROUP BY name ORDER BY c DESC LIMIT ${limit}
-  `;
-  return rows.map((r) => ({ name: r.name, count: Number(r.c) }));
-}
+}, FOOTER_TTL_MS);
 
 export async function fetchNotableEpisodes(showSlug: string, limit = 6): Promise<EpisodeRow[]> {
   return pg<EpisodeRow[]>`
@@ -404,11 +411,10 @@ export type UnifiedPerson = {
   shows: string[];     // distinct show slugs the person appeared on
 };
 
-// Aliases that collapse two names into one canonical slug.
-// Left = how it appears in `episode_guests`; right = the canonical slug we keep
-// (matching the slug already stored in `mst_entities`).
+// Second slugs for a person already filed under another.
 const PERSON_ALIASES: Record<string, string> = {
   "martha-kostyra": "mrs-kostyra",
+  "jacques-p-pin": "jacques-pepin",
 };
 
 function slugify(s: string): string {
@@ -423,63 +429,70 @@ function canonicalSlug(rawSlug: string): string {
   return PERSON_ALIASES[rawSlug] ?? rawSlug;
 }
 
+/** Every slug filed under this one, itself included. */
+function slugsFor(canonical: string): string[] {
+  return [canonical, ...Object.keys(PERSON_ALIASES).filter((s) => PERSON_ALIASES[s] === canonical)];
+}
+
+type PersonSource = { slug: string; name: string; kind: string; role: string | null; episodes: string[]; shows: string[] };
+
+/** One record per person. An episode found in both sources counts once in `total`. */
+export function mergePeople(entities: PersonSource[], guests: Omit<PersonSource, "slug" | "kind">[]): UnifiedPerson[] {
+  const bySlug = new Map<string, { person: Omit<UnifiedPerson, "total" | "mst_count" | "guest_count" | "shows">; mst: Set<string>; guest: Set<string>; shows: Set<string> }>();
+  const entry = (slug: string, name: string, kind: string, role: string | null) => {
+    const found = bySlug.get(slug) ?? { person: { slug, name, kind, role }, mst: new Set(), guest: new Set(), shows: new Set() };
+    bySlug.set(slug, found);
+    return found;
+  };
+
+  // Canonical slugs first, so an alias adds episodes but does not rename the person.
+  const aliased = (e: PersonSource) => Number(e.slug in PERSON_ALIASES);
+  for (const e of [...entities].sort((a, b) => aliased(a) - aliased(b))) {
+    const p = entry(canonicalSlug(e.slug), e.name, e.kind, e.role);
+    for (const id of e.episodes) p.mst.add(id);
+    for (const s of e.shows) p.shows.add(s);
+  }
+  for (const g of guests) {
+    const p = entry(canonicalSlug(slugify(g.name)), g.name, g.role && /chef|caterer|cookbook|baker/i.test(g.role) ? "chef" : "celebrity", g.role);
+    for (const id of g.episodes) p.guest.add(id);
+    for (const s of g.shows) p.shows.add(s);
+    if ((p.person.role?.length ?? 0) < 30 && g.role) p.person.role = g.role;
+  }
+
+  return [...bySlug.values()]
+    .map(({ person, mst, guest, shows }) => ({
+      ...person,
+      total: new Set([...mst, ...guest]).size,
+      mst_count: mst.size,
+      guest_count: guest.size,
+      shows: [...shows],
+    }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+}
+
 export async function fetchUnifiedPeople(): Promise<UnifiedPerson[]> {
-  const [mstRows, guestRows] = await Promise.all([
-    pg<Array<{ slug: string; name: string; kind: string; role: string | null; mentions: number; shows: string[] }>>`
-      SELECT me.slug, me.name, me.kind, me.role, me.mentions,
-        COALESCE(
-          (SELECT array_agg(DISTINCT e.show_slug)
-           FROM mst_episode_entities mee JOIN episodes e ON e.id = mee.episode_id
-           WHERE mee.entity_slug = me.slug),
-          '{}'::text[]
-        ) AS shows
+  const [entities, guests] = await Promise.all([
+    pg<PersonSource[]>`
+      SELECT me.slug, me.name, me.kind, me.role,
+        COALESCE(array_agg(e.id) FILTER (WHERE e.id IS NOT NULL), '{}') AS episodes,
+        COALESCE(array_agg(DISTINCT e.show_slug) FILTER (WHERE e.id IS NOT NULL), '{}') AS shows
       FROM mst_entities me
+      LEFT JOIN mst_episode_entities mee ON mee.entity_slug = me.slug
+      LEFT JOIN episodes e ON e.id = mee.episode_id
       WHERE me.entity_type = 'person'
+      GROUP BY me.slug, me.name, me.kind, me.role
     `,
-    pg<Array<{ name: string; role: string | null; c: number; shows: string[] }>>`
+    pg<Omit<PersonSource, "slug" | "kind">[]>`
       SELECT g.name,
         (array_agg(g.role) FILTER (WHERE g.role IS NOT NULL AND g.role <> ''))[1] AS role,
-        count(*)::int AS c,
+        array_agg(e.id) AS episodes,
         array_agg(DISTINCT e.show_slug) AS shows
       FROM episode_guests g
       JOIN episodes e ON e.id = g.episode_id
       GROUP BY g.name
     `,
   ]);
-
-  const bySlug = new Map<string, UnifiedPerson>();
-
-  for (const r of mstRows) {
-    const slug = canonicalSlug(r.slug);
-    bySlug.set(slug, {
-      slug, name: r.name, kind: r.kind, role: r.role,
-      total: r.mentions, mst_count: r.mentions, guest_count: 0,
-      shows: r.shows ?? [],
-    });
-  }
-
-  for (const r of guestRows) {
-    const slug = canonicalSlug(slugify(r.name));
-    const existing = bySlug.get(slug);
-    if (existing) {
-      existing.guest_count = r.c;
-      existing.total += r.c;
-      // Merge show list
-      const shows = new Set([...existing.shows, ...(r.shows ?? [])]);
-      existing.shows = [...shows];
-      // Prefer the richer/longer role description
-      if ((!existing.role || existing.role.length < 30) && r.role) existing.role = r.role;
-    } else {
-      bySlug.set(slug, {
-        slug, name: r.name,
-        kind: r.role && /chef|caterer|cookbook|baker/i.test(r.role) ? "chef" : "celebrity",
-        role: r.role, total: r.c, mst_count: 0, guest_count: r.c,
-        shows: r.shows ?? [],
-      });
-    }
-  }
-
-  return [...bySlug.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  return mergePeople(entities, guests);
 }
 
 export type PersonAppearance = {
@@ -637,45 +650,34 @@ export async function fetchConnections(slug: string, limit = 10): Promise<Connec
 }
 
 export async function fetchPersonDetail(slug: string): Promise<{ person: UnifiedPerson | null; appearances: PersonAppearance[] }> {
-  // Resolve aliases backwards too — if user lands on /people/martha-kostyra, look up /people/mrs-kostyra.
   const canonical = canonicalSlug(slug);
-  const people = await fetchUnifiedPeople();
-  const person = people.find((p) => p.slug === canonical) ?? null;
+  const person = (await fetchUnifiedPeople()).find((p) => p.slug === canonical) ?? null;
   if (!person) return { person: null, appearances: [] };
 
-  // Resolve aliases forwards to find every name that maps to this slug.
-  const aliasNames = new Set<string>();
-  aliasNames.add(person.name);
-  for (const [aliasRaw, canon] of Object.entries(PERSON_ALIASES)) {
-    if (canon === canonical) aliasNames.add(aliasRaw);
-  }
+  // Guests are filed by name, so find every spelling that slugifies to this person.
+  const guestNames = (await pg<Array<{ name: string }>>`SELECT DISTINCT name FROM episode_guests`)
+    .map((r) => r.name)
+    .filter((name) => canonicalSlug(slugify(name)) === canonical);
 
-  // Pull from both sources for the detail view.
   const [mstApps, guestApps] = await Promise.all([
     pg<PersonAppearance[]>`
       SELECT e.id AS episode_id, e.title, e.show_slug, e.show_name,
         e.season, e.air_year, e.photo_url, mee.context, 'mst_entity' AS source
       FROM mst_episode_entities mee
       JOIN episodes e ON e.id = mee.episode_id
-      WHERE mee.entity_slug = ${canonical}
+      WHERE mee.entity_slug = ANY(${slugsFor(canonical)})
     `,
     pg<PersonAppearance[]>`
       SELECT e.id AS episode_id, e.title, e.show_slug, e.show_name,
         e.season, e.air_year, e.photo_url, g.role AS context, 'episode_guest' AS source
       FROM episode_guests g
       JOIN episodes e ON e.id = g.episode_id
-      WHERE g.name = ANY(${pg.array([...aliasNames])}::text[])
+      WHERE g.name = ANY(${guestNames})
     `,
   ]);
 
-  // Dedupe by episode_id (an episode might be tagged in both sources)
-  const seen = new Set<string>();
-  const combined: PersonAppearance[] = [];
-  for (const a of [...mstApps, ...guestApps]) {
-    if (seen.has(a.episode_id)) continue;
-    seen.add(a.episode_id);
-    combined.push(a);
-  }
-  combined.sort((a, b) => (b.air_year ?? 0) - (a.air_year ?? 0) || a.title.localeCompare(b.title));
-  return { person, appearances: combined };
+  const byEpisode = new Map<string, PersonAppearance>();
+  for (const a of [...mstApps, ...guestApps]) if (!byEpisode.has(a.episode_id)) byEpisode.set(a.episode_id, a);
+  const appearances = [...byEpisode.values()].sort((a, b) => (b.air_year ?? 0) - (a.air_year ?? 0) || a.title.localeCompare(b.title));
+  return { person, appearances };
 }
