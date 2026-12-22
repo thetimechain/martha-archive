@@ -12,12 +12,16 @@ describe("decorateShorthand", () => {
   });
 
   it("still decorates normal shorthand text", () => {
-    const out = decorateShorthand("Today: COW, then a GT before the HTC.");
+    const out = decorateShorthand("Today: COW, then a GT before the TOW.");
     expect(out).toBe(
       'Today: <abbr class="shorthand" title="Cookie of the Week">COW</abbr>, ' +
         'then a <abbr class="shorthand" title="Good Thing">GT</abbr> before the ' +
-        '<abbr class="shorthand" title="How To Cook (101)">HTC</abbr>.',
+        '<abbr class="shorthand" title="Tool of the Week">TOW</abbr>.',
     );
+  });
+
+  it("leaves a code of unconfirmed meaning as plain text", () => {
+    expect(decorateShorthand("HTC - Fried Eggs")).toBe("HTC - Fried Eggs");
   });
 
   it("HTML-escapes plain text with no shorthand and no HTML in it", () => {
