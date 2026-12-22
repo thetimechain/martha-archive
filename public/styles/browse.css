@@ -1,0 +1,73 @@
+/* Shows, topics and collections. */
+
+.prose { max-width: 42rem; margin: 0; }
+.after { margin-top: var(--space-4); }
+.tally { margin: 0 0 var(--space-3); color: var(--text-secondary); }
+.chip .count { color: var(--text-secondary); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.chip[aria-current] .count { color: inherit; }
+.filter { margin-bottom: var(--space-3); }
+.jump { margin-top: var(--space-4); }
+.jump .chip, .filter .chip { min-height: 44px; }
+.jump + .block { padding-top: var(--space-4); }
+
+/* ─── Picture tiles: topics and collections ─── */
+.tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr)); gap: var(--space-4) var(--space-3); }
+.tile a { display: block; height: 100%; text-decoration: none; }
+.tile img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--dove); margin-bottom: 0.75rem; }
+.tile__name { display: block; font-family: var(--font-display); font-size: 1.375rem; line-height: 1.2; text-wrap: pretty; }
+.tile a:hover .tile__name { color: var(--terracotta-text); text-decoration: underline; text-decoration-thickness: 0.5px; text-underline-offset: 0.15em; }
+.tile__meta { display: block; margin-top: 0.3rem; font-size: 0.9375rem; line-height: 1.45; color: var(--text-secondary); }
+.tile--type a { display: flex; flex-direction: column; min-height: 11rem; padding: var(--space-2); background: var(--page-warm-white); border: var(--hairline); border-top: 4px solid var(--araucana-eggshell-blue); }
+.tile--type .tile__meta { margin-top: auto; padding-top: var(--space-2); }
+
+/* ─── The twelve shows, in order of first broadcast ─── */
+.shows { list-style: none; margin: 0; padding: 0; border-top: var(--hairline); }
+.show-row { border-bottom: var(--hairline); }
+.show-row a { display: grid; grid-template-columns: 9rem minmax(0, 1fr) 15rem; gap: var(--space-3); padding: var(--space-3) 0; text-decoration: none; }
+.show-row__years { padding-left: 0.875rem; border-left: 4px solid var(--show); font-variant-numeric: tabular-nums; line-height: 1.5; }
+.show-row__name { font-size: 1.75rem; line-height: 1.15; }
+.show-row a:hover .show-row__name { color: var(--terracotta-text); text-decoration: underline; text-decoration-thickness: 0.5px; text-underline-offset: 0.12em; }
+.show-row__text { margin: 0.4rem 0 0; max-width: 36rem; line-height: 1.55; text-wrap: pretty; }
+.show-row__facts { font-size: 0.9375rem; line-height: 1.55; color: var(--text-secondary); }
+.show-row__facts > * { display: block; }
+.show-row__facts img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--dove); margin-bottom: 0.6rem; }
+
+/* ─── One show ─── */
+.show-head { border-top: 6px solid var(--show); margin-top: var(--space-3); }
+.show-head .page-head { padding-top: var(--space-2); }
+.show-count { margin: 0; max-width: 42rem; color: var(--text-secondary); }
+.seasons { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: var(--space-3); }
+.season { min-width: 0; display: flex; flex-direction: column; }
+.season a { text-decoration: none; }
+.season__link { display: block; flex: 1; }
+.season img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--dove); margin-bottom: 0.6rem; }
+.season__name { display: block; font-family: var(--font-display); font-size: 1.5rem; line-height: 1.15; }
+.season__link:hover .season__name { color: var(--terracotta-text); text-decoration: underline; text-decoration-thickness: 0.5px; }
+.season__meta { display: block; margin-top: 0.2rem; font-size: 0.9375rem; line-height: 1.45; color: var(--text-secondary); }
+.season--type .season__link { padding-top: 0.75rem; border-top: 4px solid var(--show); }
+.season .season__videos { display: inline-flex; align-items: center; align-self: flex-start; min-height: 44px; font-size: 0.9375rem; text-decoration: underline; text-decoration-thickness: 0.5px; }
+.season .season__videos:hover { color: var(--terracotta-text); }
+
+/* ─── Videos in a collection ─── */
+.video { min-width: 0; display: flex; flex-direction: column; }
+.video .ep-card { flex: 1; }
+.video__watch { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; font-size: 0.9375rem; text-decoration-thickness: 0.5px; }
+.video__watch:hover { color: var(--terracotta-text); }
+.pager { margin-bottom: 0; }
+
+@media (max-width: 900px) {
+  .show-row a { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .show-row__facts img { max-width: 24rem; }
+}
+@media (max-width: 640px) {
+  .tiles { grid-template-columns: 1fr 1fr; gap: var(--space-3) var(--space-2); }
+  .tile__name { font-size: 1.1875rem; }
+  .tile--type a { min-height: 8rem; padding: 0.75rem; }
+  .seasons { grid-template-columns: 1fr 1fr; gap: var(--space-3) var(--space-2); }
+  .show-row__name { font-size: 1.5rem; }
+  .filter, .jump { flex-wrap: nowrap; overflow-x: auto; margin-inline: calc(-1 * var(--space-2)); padding: 3px var(--space-2); scrollbar-width: none; }
+  .filter .chip, .jump .chip { flex: none; }
+}
+.season-list + .season-list { margin-top: var(--space-4); }
+.season-list h3 { font-size: 1.375rem; margin-bottom: var(--space-1); }
+.videos { list-style: none; margin: 0; padding: 0; }
