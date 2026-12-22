@@ -15,10 +15,8 @@ const NUMBER_ONLY = sql.unsafe(`e.title ~* '^(MSL\\s+(S(eason)?|Episode)\\s*\\d+
 
 export const plainTitle = (title: string) => programTitle(title) ?? title;
 
-// Sentences built from the title alone, or notes the research left behind.
+// Rundowns, and notes the research left behind.
 const NOT_A_SYNOPSIS = [
-  /^Martha takes the show on a field trip to .*, giving viewers an inside look at its food culture/,
-  /^Season 2's competitive format pits Team Martha against Team Snoop in /,
   /\bMSL\d+V\b/,
   /^\s*[-+•]/,
 ];

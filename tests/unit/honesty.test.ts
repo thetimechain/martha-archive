@@ -51,6 +51,8 @@ describe("synopses", () => {
   it("withholds template synopses and strips filler sentences", () => {
     expect(isGeneratedSynopsis("A multi-segment episode covering pies; tarts.")).toBe(true);
     expect(cleanSynopsis("Martha takes the show on location to X, offering an immersive look at what makes this destination significant to food.")).toBeNull();
+    expect(cleanSynopsis("Martha takes the show on a field trip to Wave Hill, giving viewers an inside look at its food culture, craft, or natural landscape.")).toBeNull();
+    expect(cleanSynopsis("Season 2's competitive format pits Team Martha against Team Snoop in 'Soup Night'.")).toBeNull();
     expect(cleanSynopsis("Snoop cooks. Celebrity guests judge as both hosts bring their distinct sensibilities to the challenge, producing fun.")).toBe("Snoop cooks.");
     expect(cleanSynopsis("Martha applies her characteristic precision to household organization.")).toContain("characteristic precision");
   });

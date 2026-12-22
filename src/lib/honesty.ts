@@ -13,6 +13,8 @@ const GENERATED_SYNOPSIS = [
   /with her characteristic precision, offering detailed instruction/,
   /offering an immersive look at what makes this destination significant/,
   /whose specific content has not yet been catalogued/,
+  /^Martha takes the show on a field trip to .*, giving viewers an inside look at its food culture/,
+  /^Season 2's competitive format pits Team Martha against Team Snoop in /,
 ];
 
 const FILLER_SENTENCES = [/\s*Celebrity guests judge as both hosts bring their distinct sensibilities[^.]*\./g];
@@ -104,7 +106,6 @@ export function gradeText(grade: Grade, isPlaceholder: boolean): string {
 }
 
 export const YEAR_ONLY_TEXT = "The listing gives the year of this episode but not the day.";
-export const GENERATED_TEXT = "No synopsis is on record for this episode. The listing names these segments:";
 
 export type GradeInput = {
   id: string;
