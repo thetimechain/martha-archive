@@ -7,8 +7,8 @@
   "js.mobile": 17000,
   "js.atlas": 7000,
   "vendor.leaflet": 48000,
-  "fonts.all": 480000,
+  "fonts.all": 360000,
   "$notes": {
-    "fonts.all": "14 woff2 files, 461 kB. Each page loads only the faces it uses, but subsetting them is the next saving."
+    "fonts.all": "11 woff2 files, 347 kB, latin only. Each page loads only the faces it uses."
   }
 }
