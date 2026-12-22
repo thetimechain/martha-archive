@@ -30,8 +30,10 @@ apiRoute.get("/api/episodes", async (c) => {
         show_name: e.show_name,
         season: e.season,
         episode_number: e.is_placeholder ? null : e.episode_number,
-        air_date: e.air_precision === "year" ? null : e.air_date,
+        // The 1st of the month stands in for a day nobody recorded; it is never given out as a date.
+        air_date: e.air_precision === "day" ? e.air_date : null,
         air_year: e.air_year,
+        air_month: e.air_month,
         air_precision: e.air_precision,
         description: e.description,
         confidence: e.confidence,
@@ -114,7 +116,7 @@ const compactPayload = memoizeWithTtl(async () => {
   const rows = await sql`
     SELECT e.id, e.show_slug, e.show_name, e.season,
            CASE WHEN e.is_placeholder THEN NULL ELSE e.episode_number END AS episode_number,
-           e.title, CASE WHEN e.air_precision = 'year' THEN NULL ELSE e.air_date::text END AS air_date, e.air_year, e.runtime_minutes,
+           e.title, CASE WHEN e.air_precision = 'day' THEN e.air_date::text END AS air_date, e.air_year, e.air_month, e.air_precision, e.runtime_minutes,
            e.description, e.photo_url, e.confidence, e.grade, e.is_placeholder AS untitled, e.provenance,
            e.mst_canonical_url, e.streaming,
            COALESCE((SELECT json_agg(tag ORDER BY tag) FROM episode_tags WHERE episode_id = e.id), '[]') AS tags,

@@ -27,6 +27,12 @@ describe.skipIf(!process.env.DB_TESTS)("against the database", () => {
       expect(r.episodes.every((e: any) => e.grade === f.value)).toBe(true);
     }
   });
+  it("gives a full date only where the day is on record", async () => {
+    const all = await json("/api/episodes/compact");
+    const page = (await json("/api/episodes?show=martha-bakes&season=11")).episodes;
+    for (const e of [...all, ...page]) expect(e.air_date !== null).toBe(e.air_precision === "day");
+    expect(all.some((e: any) => e.air_precision === "year" && e.air_year)).toBe(true);
+  });
   it("reads wildcards as text and a repeated topic once", async () => {
     expect((await json("/api/episodes?q=%25%25%25")).total).toBe(0);
     expect((await json("/api/episodes?guest=_%25_")).total).toBe(0);

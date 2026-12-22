@@ -166,11 +166,27 @@
     return from === to ? String(from) : `${from}–${to}`;
   }
 
+  const count = n => n.toLocaleString('en-US');
+
+  // An untitled entry only stands for a broadcast, so it is never counted as an episode.
+  function countEpisodes(list) {
+    const titled = list.filter(e => !e.untitled).length;
+    const untitled = list.length - titled;
+    const parts = [];
+    if (titled || !untitled) parts.push(`${count(titled)} episode${titled !== 1 ? 's' : ''}`);
+    if (untitled) parts.push(`${count(untitled)} untitled broadcast${untitled !== 1 ? 's' : ''}`);
+    return parts.join(' and ');
+  }
+
   function fmtDate(ep) {
-    if (!ep.air_date) return ep.air_year ? String(ep.air_year) : '—';
-    const d = new Date(ep.air_date + 'T00:00:00Z');
-    const s = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-    return ep.untitled ? s + ', inferred' : s;
+    if (!ep.air_year) return '—';
+    let s = String(ep.air_year);
+    if (ep.air_date) {
+      s = new Date(ep.air_date + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    } else if (ep.air_precision === 'month' && ep.air_month) {
+      s = new Date(Date.UTC(ep.air_year, ep.air_month - 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    }
+    return ep.grade === 'inferred' ? s + ', inferred' : s;
   }
 
   function fmtDuration(mins) {
@@ -193,7 +209,7 @@
     const m = now.getMonth() + 1;
     return episodes
       .filter(e => {
-        if (!e.air_date || e.untitled) return false;
+        if (!e.air_date || e.grade === 'inferred') return false;
         const month = parseInt(e.air_date.slice(5, 7), 10);
         return month === m;
       })
@@ -227,7 +243,7 @@
     const todayMd = pad2(m) + '-' + pad2(d);
 
     const inScope = e => {
-      if (!e.air_date || e.untitled) return false;
+      if (!e.air_date || e.grade === 'inferred') return false;
       if (filterShow && e.show_slug !== filterShow) return false;
       return true;
     };
@@ -395,11 +411,10 @@
   const isDefaultState = () => !query && !filterYear && !filterSeason && filterShow === DEFAULT_SHOW;
 
   function countLine({ items, scored }) {
-    const n = items.length.toLocaleString('en-US');
-    if (scored) return `${n} result${items.length !== 1 ? 's' : ''} for "${esc(query)}"`;
-    if (isDefaultState()) return `${n} episodes · ${SHOW_NAMES[DEFAULT_SHOW]} · ${yearSpan(items)}`;
-    if (filterShow || filterYear || filterSeason) return `${n} episode${items.length !== 1 ? 's' : ''}`;
-    return `${n} episodes · ${Object.keys(showSeasons).length} programs · ${yearSpan(items)}`;
+    if (scored) return `${count(items.length)} result${items.length !== 1 ? 's' : ''} for "${esc(query)}"`;
+    if (isDefaultState()) return `${countEpisodes(items)} · ${SHOW_NAMES[DEFAULT_SHOW]} · ${yearSpan(items)}`;
+    if (filterShow || filterYear || filterSeason) return countEpisodes(items);
+    return `${countEpisodes(items)} · ${Object.keys(showSeasons).length} programs · ${yearSpan(items)}`;
   }
 
   /* ─── Build season options for the current show ─────────────────────────── */
@@ -784,26 +799,24 @@
         <div class="show-hero">
           <p style="font-size:12px;color:var(--ink-whisper);margin-bottom:4px;">${esc(name)}</p>
           <h1 class="show-hero__title">Season ${seasonNum}</h1>
-          <p class="show-hero__meta">${sEps.length} episode${sEps.length !== 1 ? 's' : ''}</p>
+          <p class="show-hero__meta">${countEpisodes(sEps)}</p>
         </div>
         ${sEps.map(ep => epHTML(ep, '')).join('')}
       `;
     } else {
       // Show overview: list seasons
-      const total = allShowEps.length;
       document.getElementById('view').innerHTML = `
         <div class="show-hero">
           <h1 class="show-hero__title">${esc(name)}</h1>
-          <p class="show-hero__meta">${total.toLocaleString()} episode${total !== 1 ? 's' : ''}
+          <p class="show-hero__meta">${countEpisodes(allShowEps)}
             · ${seasons.length} season${seasons.length !== 1 ? 's' : ''}</p>
         </div>
         ${seasons.map(s => {
-          const cnt = allShowEps.filter(e => e.season === s).length;
           return `<a class="season-row" href="${esc(showHref(slug, s))}">
             <div class="season-num">${s}</div>
             <div class="season-info">
               <div class="season-title">Season ${s}</div>
-              <div class="season-count">${cnt} episode${cnt !== 1 ? 's' : ''}</div>
+              <div class="season-count">${countEpisodes(allShowEps.filter(e => e.season === s))}</div>
             </div>
             <span class="season-chevron" aria-hidden="true">›</span>
           </a>`;
@@ -959,21 +972,23 @@
    * ABOUT VIEW
    * ─────────────────────────────────────────────────────────────────────────── */
   function renderAbout() {
-    const count = n => n.toLocaleString('en-US');
-    const graded = g => count(episodes.filter(e => e.grade === g).length);
+    const titled = episodes.filter(e => !e.untitled);
+    const graded = g => count(titled.filter(e => e.grade === g).length);
+    const years = titled.map(e => e.air_year).filter(Boolean);
     setTitle('About');
     document.getElementById('view').innerHTML = `
       <div class="about-body">
         <h1 class="show-hero__title">About</h1>
 
         <h2>What is this?</h2>
-        <p>An index of Martha Stewart's television work: ${count(episodes.length)} episodes across ${Object.keys(showSeasons).length} programs, ${yearSpan(episodes)}. Search by ingredient, guest, holiday, or place. It is a good thing.</p>
+        <p>An index of Martha Stewart's television work: ${count(titled.length)} episodes from ${Object.keys(showSeasons).length} shows, ${Math.min(...years)} to ${Math.max(...years)}. Search by ingredient, guest, holiday, or place. It is a good thing.</p>
 
         <h2>Sources</h2>
         <p>Episode data compiled from TheTVDB, IMDb, TV Guide, Yidio, Wikipedia, and marthastewart.tv. Photographs courtesy of marthastewart.tv (Vimeo OTT). Hallmark-era episodes (Seasons 10–11, 2002–2004) recovered from the marthastewart.tv streaming archive in May 2026.</p>
 
         <h2>How sure we are</h2>
-        <p>Every episode carries one of four labels. <em>${GRADES.confirmed}</em>, ${graded('confirmed')} episodes: recorded in two or more independent sources. <em>${GRADES.single}</em>, ${graded('single')}: recorded in one episode listing. <em>${GRADES.partial}</em>, ${graded('partial')}: documented from limited sources. <em>${GRADES.inferred}</em>, ${graded('inferred')}: stands for a broadcast of the season whose title has not been found.</p>
+        <p>Every episode carries one of four labels. <em>${GRADES.confirmed}</em>, ${graded('confirmed')} episodes: recorded in two or more independent sources. <em>${GRADES.single}</em>, ${graded('single')}: recorded in one episode listing. <em>${GRADES.partial}</em>, ${graded('partial')}: documented from limited sources. <em>${GRADES.inferred}</em>, ${graded('inferred')}: the date is worked out from the program code, and no listing states it.</p>
+        <p>Another ${count(episodes.length - titled.length)} entries each stand for a weekday broadcast of The Martha Stewart Show whose title has not been found. Their dates are inferred from the season’s calendar.</p>
 
         <h2>Design</h2>
         <p>Set in Bodoni Moda and EB Garamond. Palette drawn from <em>Martha Stewart Living</em>, 1990–1999, art-directed by Gael Towey.</p>
