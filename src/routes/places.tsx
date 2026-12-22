@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
-import { Appearances, CreditNote, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
+import { Appearances, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
 import { MERGED_PLACES, REMOVED_PLACES } from "../lib/merged-entities.js";
 import { fetchDirectory, span, type Place } from "../db/pages/people.js";
 import type { PlaceGroup } from "../db/pages/directory-text.js";
@@ -53,6 +53,7 @@ placesRoute.get("/places", async (c) => {
   const listed = directory.places.filter((p) => p.listed);
   const linked = listed.filter((p) => p.episodes.length > 0);
   const mentioned = listed.filter((p) => p.episodes.length === 0 && (!kind || p.group === kind));
+  const countOf = (group: ListedGroup) => listed.filter((p) => p.group === group).length;
   const groups = GROUPS.map((g) => ({ ...g, places: linked.filter((p) => p.group === g.key) })).filter((g) => g.places.length > 0);
   const shown = kind ? groups.filter((g) => g.key === kind) : groups;
   const label = GROUPS.find((g) => g.key === kind)?.label;
@@ -62,7 +63,7 @@ placesRoute.get("/places", async (c) => {
       title={label ? `Places: ${label}` : "Places"}
       section="places"
       styles={["hubs"]}
-      description={`${linked.length} farms, gardens, museums, shops and towns named in episodes of Martha Stewart's television shows, each with a list of episodes.`}
+      description={`${listed.length} farms, gardens, museums, shops and towns connected with Martha Stewart's television shows, ${linked.length} of them with a list of episodes.`}
       canonical={canonical("/places")}
       jsonLd={[
         breadcrumbsJsonLd([
@@ -75,7 +76,7 @@ placesRoute.get("/places", async (c) => {
       <div class="page" data-directory>
         <PageHead
           title="Places"
-          lede={`${linked.length} farms, gardens, museums, shops and towns, each with the episodes that name it.`}
+          lede={`${listed.length} farms, gardens, museums, shops and towns, ${linked.length} of them with the episodes that name them.`}
         />
         <div class="dir-switch">
           <Views current="list" kind={kind} />
@@ -89,13 +90,13 @@ placesRoute.get("/places", async (c) => {
           <ul class="chips chips--scroll">
             <li>
               <a class="chip" href="/places" aria-current={kind ? undefined : "true"}>
-                All <span class="count">{linked.length}</span>
+                All <span class="count">{listed.length}</span>
               </a>
             </li>
             {groups.map((g) => (
               <li>
                 <a class="chip" href={`/places?kind=${g.key}`} aria-current={g.key === kind ? "true" : undefined}>
-                  {g.label} <span class="count">{g.places.length}</span>
+                  {g.label} <span class="count">{countOf(g.key)}</span>
                 </a>
               </li>
             ))}
@@ -139,12 +140,12 @@ placesRoute.get("/places", async (c) => {
 placesRoute.get("/places/map", async (c) => {
   const kind = c.req.query("kind");
   const [directory, lastImport, counts] = await Promise.all([fetchDirectory(), fetchLastImport(), fetchRowCounts()]);
-  const coords = new Map<Place, [number, number]>();
+  const coords = new Map<Place, [number, number, "town"?]>();
   for (const [slug, at] of Object.entries(allCoords())) {
     const place = directory.place(slug);
     if (place?.listed && !coords.has(place)) coords.set(place, at);
   }
-  const points = [...coords].map(([p, [lat, lng]]) => ({
+  const points = [...coords].map(([p, [lat, lng, near]]) => ({
     slug: p.slug,
     name: p.name,
     group: p.group,
@@ -158,16 +159,23 @@ placesRoute.get("/places/map", async (c) => {
     })),
     lat,
     lng,
+    town: near === "town",
   }));
-  const groups = GROUPS.map((g) => ({ ...g, n: points.filter((p) => p.group === g.key).length })).filter((g) => g.n > 0);
+  const listed = directory.places.filter((p) => p.listed);
+  const groups = GROUPS.map((g) => ({
+    ...g,
+    n: listed.filter((p) => p.group === g.key).length,
+    mapped: points.filter((p) => p.group === g.key).length,
+  })).filter((g) => g.mapped > 0);
   const active = groups.some((g) => g.key === kind) ? kind : "all";
+  const onMap = (label: string, n: number, mapped: number) => `${label}: ${mapped === n ? `all ${n}` : `${mapped} of ${n}`} on the map.`;
 
   return c.html(
     <Layout
       title="Map of places"
       section="places"
       styles={["hubs", "places-map"]}
-      description={`A map of ${points.length} farms, gardens, shops, museums and towns connected with Martha Stewart's television shows.`}
+      description={`A map of ${points.length} of the ${listed.length} farms, gardens, shops, museums and towns connected with Martha Stewart's television shows.`}
       canonical={canonical("/places/map")}
       jsonLd={[
         breadcrumbsJsonLd([
@@ -186,17 +194,23 @@ placesRoute.get("/places/map", async (c) => {
         <div class="dir-switch">
           <Views current="map" kind={isGroup(kind) ? kind : undefined} />
           <div class="chips chips--scroll atlas-chips" role="group" aria-label="Kind of place" hidden>
-            <button type="button" class="chip" data-group="all" aria-pressed={active === "all" ? "true" : "false"}>
-              All <span class="count">{points.length}</span>
+            <button type="button" class="chip" data-group="all" aria-pressed={active === "all" ? "true" : "false"} data-status={onMap("All places", listed.length, points.length)}>
+              All <span class="count">{listed.length}</span>
             </button>
             {groups.map((g) => (
-              <button type="button" class="chip" data-group={g.key} aria-pressed={active === g.key ? "true" : "false"}>
+              <button type="button" class="chip" data-group={g.key} aria-pressed={active === g.key ? "true" : "false"} data-status={onMap(g.label, g.n, g.mapped)}>
                 {g.label} <span class="count">{g.n}</span>
               </button>
             ))}
           </div>
         </div>
-        <div class="atlas-frame">
+        <noscript>
+          <p>
+            The map needs JavaScript. The same places are in the <a href="/places">list</a>.
+          </p>
+        </noscript>
+        <p class="atlas-status" role="status" hidden></p>
+        <div class="atlas-frame" hidden>
           <div
             id="atlas-map"
             role="region"
@@ -204,17 +218,10 @@ placesRoute.get("/places/map", async (c) => {
             data-tile-url={env.MAP_TILE_URL}
             data-tile-attribution={env.MAP_TILE_ATTRIBUTION}
             data-tile-max-zoom={String(env.MAP_TILE_MAX_ZOOM)}
-          >
-            <noscript>
-              <p>
-                The map needs JavaScript. The same places are in the <a href="/places">list</a>.
-              </p>
-            </noscript>
-          </div>
+          ></div>
           <section id="atlas-panel" class="atlas-panel" aria-live="polite" aria-label="Chosen place">
             <p>
-              Choose a pin to see the place and its episodes. {points.length} places have a known location; the{" "}
-              <a href="/places">list</a> has them all.
+              Choose a pin to see the place and its episodes. The <a href="/places">list</a> has every place, on the map or not.
             </p>
           </section>
         </div>
@@ -284,7 +291,6 @@ placesRoute.get("/places/:slug", async (c) => {
           )}
         </p>
         {place.bio && <p class="entry-bio">{place.bio}</p>}
-        <CreditNote entry={place} />
         {n > 0 ? (
           <Appearances episodes={place.episodes} title="Episodes" />
         ) : (

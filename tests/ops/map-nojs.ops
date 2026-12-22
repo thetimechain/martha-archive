@@ -1,0 +1,6 @@
+# @nojs
+# Without JavaScript the map page offers the list instead of an empty box.
+goto /places/map
+expect text The same places are in the list
+expect count ".atlas-frame[hidden]" 1
+expect no-overflow

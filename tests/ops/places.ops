@@ -7,6 +7,9 @@ tap link:Map
 expect url /places/map?kind=gardens
 expect count .leaflet-container 1
 expect count ".atlas-chips [aria-pressed=true][data-group=gardens]" 1
+tap css:.atlas-chips>[data-group=farms]
+expect text on the map.
+expect count ".leaflet-marker-icon" >=5
 tap css:.atlas-chips>[data-group=homes]
 expect url kind=homes
 tap css:.atlas-pin
