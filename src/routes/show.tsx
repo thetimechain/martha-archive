@@ -171,7 +171,7 @@ showRoute.get("/shows/:slug", async (c) => {
         <p class="show-count">{countLine(show)}</p>
         <p class="button-row">
           <a class="button" href={`/episodes?show=${slug}`}>
-            Browse {show.entries === 1 ? "the episode" : `all ${n(show.entries)} episodes`}
+            Browse {show.entries === 1 ? "the episode" : `all ${n(show.entries)} ${show.untitled ? "entries" : "episodes"}`}
           </a>
           {show.untitled > 0 && (
             <a class="button button--quiet" href="/gaps">

@@ -55,7 +55,7 @@ collectionsRoute.get("/collections", async (c) => {
         <PageHead
           crumbs={[{ label: "Topics", href: "/topics" }, { label: "Collections" }]}
           title="Collections"
-          lede="Playlists put together by marthastewart.tv. Each video leads to its episode here, and from there to the place to watch it."
+          lede="Playlists put together by marthastewart.tv. A video that is an episode leads to its page here; every video can be watched there."
         />
         <ul class="tiles">
           {themed.map((col) => (

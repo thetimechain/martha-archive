@@ -5,4 +5,4 @@ expect text 143 episodes
 goto /episodes/msl-s06e060
 expect text Flower Arranging at the Met
 goto /shows/martha-bakes
-expect text titled episodes
+expect text 143 episodes, every one with a title

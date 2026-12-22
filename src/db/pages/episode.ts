@@ -143,7 +143,8 @@ export async function fetchEpisodePage(id: string): Promise<EpisodePage | null> 
     list.flatMap((x) => {
       const card = x.episodes.find((e) => e.id === id);
       if (!card || x.tentative) return [];
-      const note = card.note && !repeats(card.note, segments) ? card.note : x.role;
+      const said = card.note?.replace(/^Guest(\. |$)/, "");
+      const note = said && !repeats(said, segments) ? said : x.role;
       return [{ href: `/${base}/${x.slug}`, name: x.name, note }];
     });
   const mentions = [

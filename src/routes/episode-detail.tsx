@@ -160,7 +160,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
       <a class={`button${page.video === "this" ? "" : " button--quiet"}`} href={ep.watch_url} rel="noreferrer">
         {video.button}
       </a>
-      {ep.video_seconds ? <span class="episode__length">{plural(Math.max(1, Math.round(ep.video_seconds / 60)), "minute")}</span> : null}
+      {ep.video_seconds ? <span class="episode__length">{Math.max(1, Math.round(ep.video_seconds / 60))}-minute video</span> : null}
     </p>
   );
   const streaming = streamingNames(ep.streaming).filter((s) => s !== "marthastewart.tv");
