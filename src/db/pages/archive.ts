@@ -269,13 +269,14 @@ export type HomeEpisode = {
   air_date: string | null;
   air_year: number | null;
   air_precision: string | null;
+  grade: string | null;
   photo_url: string | null;
 };
 
-const HOME_COLUMNS = sql`e.id, e.title, e.show_slug, s.name AS show_name, e.air_date::text AS air_date, e.air_year, e.air_precision, e.photo_url`;
+const HOME_COLUMNS = sql`e.id, e.title, e.show_slug, s.name AS show_name, e.air_date::text AS air_date, e.air_year, e.air_precision, e.grade, e.photo_url`;
 
-// Catalog numbers such as "MSL Season 9 Episode 165V" say nothing on a front page.
-const NAMED = sql`e.title !~* '^MSL Season \\d+'`;
+// Program numbers such as "MSL Season 9 Episode 165V" and "Season 8, program 164" say nothing on a front page.
+const NAMED = sql`e.title !~* '^(MSL Season \\d+|Season \\d+, program \\d+)'`;
 
 // Stills looked at one by one: they fit the title, nobody's head is cut off, and no caption runs across them.
 // All are from seasons 1 to 4, which were matched to their recordings by broadcast code.

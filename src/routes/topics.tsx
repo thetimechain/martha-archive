@@ -109,7 +109,7 @@ topicsRoute.get("/topics", async (c) => {
             <h2>Not here?</h2>
           </div>
           <p class="prose">
-            A subject is listed once eight titled episodes share it. For anything rarer, <a href="/episodes">search the episodes</a>. The{" "}
+            A subject is listed once eight episodes share it. For anything rarer, <a href="/episodes">search the episodes</a>. The{" "}
             <a href="/collections">collections</a> hold playlists put together by marthastewart.tv.
           </p>
         </section>

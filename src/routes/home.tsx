@@ -73,7 +73,7 @@ homeRoute.get("/", async (c) => {
   const byEpisodes = shows
     .map((s) => ({ ...s, titled: coverage.get(s.slug)?.titled ?? 0 }))
     .sort((a, b) => b.titled - a.titled);
-  const summary = `${n(counts.titled)} titled episodes from ${counts.shows} shows, ${counts.first} to ${counts.last}`;
+  const summary = `${n(counts.titled)} episodes from ${counts.shows} shows, ${counts.first} to ${counts.last}`;
 
   return c.html(
     <Layout
@@ -146,7 +146,7 @@ homeRoute.get("/", async (c) => {
                     <span class="home-shows__text">
                       <span class="home-shows__name">{s.name}</span>
                       <span class="home-shows__meta">{s.yearsLabel}</span>
-                      <span class="home-shows__meta">{plural(s.titled, "titled episode")}</span>
+                      <span class="home-shows__meta">{plural(s.titled, "episode")}</span>
                     </span>
                   </a>
                 </li>

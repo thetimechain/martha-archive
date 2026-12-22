@@ -8,7 +8,7 @@ export const Footer: FC<{ meta?: { lastImport?: string; episodeCount?: number } 
         <p class="site-footer__mark">It is a good thing.</p>
         <p>
           A fan-made index of Martha Stewart's television work, 1986 to 2024
-          {meta?.episodeCount ? <>: {meta.episodeCount.toLocaleString()} titled episodes on record</> : null}. Not affiliated with
+          {meta?.episodeCount ? <>: {meta.episodeCount.toLocaleString()} episodes on record</> : null}. Not affiliated with
           Martha Stewart or any broadcaster.
         </p>
         {meta?.lastImport && (

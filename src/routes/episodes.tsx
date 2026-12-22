@@ -91,7 +91,7 @@ episodesRoute.get("/episodes", async (c) => {
       description={
         filtered
           ? `${heading}, from the archive of Martha Stewart television.`
-          : `Every episode in the archive${p.page > 1 ? `, page ${p.page} of ${last}` : ""}: ${n(titled)} titled episodes of Martha Stewart television, by show, year and topic.`
+          : `Every episode in the archive${p.page > 1 ? `, page ${p.page} of ${last}` : ""}: ${n(titled)} episodes of Martha Stewart television, by show, year and topic.`
       }
       canonical={canonical(plainPage && p.page > 1 ? `/episodes?page=${p.page}` : "/episodes")}
       noindex={!plainPage}
