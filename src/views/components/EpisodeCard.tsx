@@ -31,10 +31,10 @@ export function toCard(e: any, note?: string | null): EpisodeCardData {
 }
 
 export function formatDate(airDate: string | null | undefined, airYear: number | null | undefined, precision: string | null | undefined): string {
-  if (precision === "day" && airDate) {
+  if ((precision === "day" || precision === "month") && airDate) {
     const d = new Date(`${String(airDate).slice(0, 10)}T00:00:00Z`);
     if (!Number.isNaN(d.valueOf())) {
-      return d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+      return d.toLocaleDateString("en-US", { year: "numeric", month: "long", ...(precision === "day" && { day: "numeric" as const }), timeZone: "UTC" });
     }
   }
   return airYear ? String(airYear) : "Date unknown";

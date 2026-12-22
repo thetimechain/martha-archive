@@ -18,20 +18,20 @@ function missing(s: Coverage): string {
     s.known ? `About ${some(s.known - s.titled - s.untitled, "episode has", "episodes have")} not been found.` : "",
     s.numbered ? `${some(s.numbered, "episode is", "episodes are")} known only by program number.` : "",
     s.inferredDates ? `${some(s.inferredDates, "date is", "dates are")} inferred from the program code.` : "",
-    s.yearOnly ? `${some(s.yearOnly, "episode has", "episodes have")} a year but no broadcast day.` : "",
+    s.noDay ? `${some(s.noDay, "episode has", "episodes have")} a month or a year but no broadcast day.` : "",
   ].filter(Boolean);
   return parts.join(" ") || "Every episode on record has a title and a date.";
 }
 
 gapsRoute.get("/gaps", async (c) => {
   const [{ shows, grades, disputed }, lastImport, counts] = await Promise.all([fetchCoverage(), fetchLastImport(), fetchRowCounts()]);
-  const sum = (key: "titled" | "untitled" | "numbered" | "yearOnly" | "photos") => shows.reduce((total, s) => total + s[key], 0);
+  const sum = (key: "titled" | "untitled" | "numbered" | "noDay" | "photos") => shows.reduce((total, s) => total + s[key], 0);
   const total = sum("titled") + sum("untitled");
   return c.html(
     <Layout
       title="What we don't know yet"
       styles={["info"]}
-      description={`What the archive is missing: ${n(sum("untitled"))} broadcasts with no known title, ${n(sum("numbered"))} episodes known only by program number, ${n(sum("yearOnly"))} episodes with only a year, and how well each record is supported.`}
+      description={`What the archive is missing: ${n(sum("untitled"))} broadcasts with no known title, ${n(sum("numbered"))} episodes known only by program number, ${n(sum("noDay"))} episodes with no broadcast day, and how well each record is supported.`}
       canonical={canonical("/gaps")}
       jsonLd={[
         breadcrumbsJsonLd([

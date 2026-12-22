@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
 import { Appearances, CreditNote, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
+import { MERGED_PLACES, REMOVED_PLACES } from "../lib/merged-entities.js";
 import { fetchDirectory, span, type Place } from "../db/pages/people.js";
 import type { PlaceGroup } from "../db/pages/directory-text.js";
 import { formatDate } from "../views/components/EpisodeCard.js";
@@ -229,7 +230,11 @@ placesRoute.get("/places/:slug", async (c) => {
   const slug = c.req.param("slug");
   const [directory, lastImport, counts] = await Promise.all([fetchDirectory(), fetchLastImport(), fetchRowCounts()]);
   const place = directory.place(slug);
-  if (!place) return c.notFound();
+  if (!place) {
+    const kept = Object.hasOwn(MERGED_PLACES, slug) ? directory.place(MERGED_PLACES[slug]!) : null;
+    if (kept) return c.redirect(`/places/${kept.slug}`, 301);
+    return REMOVED_PLACES.has(slug) ? c.redirect("/places", 301) : c.notFound();
+  }
   if (place.slug !== slug) return c.redirect(`/places/${place.slug}`, 301);
 
   const listed = directory.places.filter((p) => p.listed);

@@ -1,6 +1,8 @@
 // How well each record is supported, and what may be shown as fact.
 // Pure: used by the import's regrade pass and as a read-time fallback.
 
+import { SYNOPSES } from "./reviewed-text.js";
+
 /** From the best supported to the least. */
 export const GRADES = ["confirmed", "single", "partial", "inferred"] as const;
 export type Grade = (typeof GRADES)[number];
@@ -106,6 +108,7 @@ export function gradeText(grade: Grade, isPlaceholder: boolean): string {
 }
 
 export const YEAR_ONLY_TEXT = "The listing gives the year of this episode but not the day.";
+export const MONTH_ONLY_TEXT = "The listing gives the month of this episode but not the day.";
 
 export type GradeInput = {
   id: string;
@@ -135,8 +138,43 @@ export type GradeOutput = {
   airPrecision: string | null;
 };
 
+/** Dates on the 1st that no neighbour supports, but the record itself does. */
+const FIRST_IS_THE_DAY = new Set([
+  // April Fools' Day, and a program code (312) for a Tuesday, which 1 April 2003 was.
+  "msl-s10e312",
+]);
+const NEARBY_NUMBERS = 10;
+const NEARBY_DAYS = 14;
+
+/**
+ * Listings that know only the month file the episode under the 1st. A 1st is taken as the day itself when two
+ * sources agree on it, or when an episode numbered close by in the season aired within two weeks. It never is
+ * on a weekend for the two shows that aired only on weekdays.
+ */
+export function monthOnlyIds(rows: GradeInput[]): Set<string> {
+  const seasons = new Map<string, GradeInput[]>();
+  const seasonOf = (r: GradeInput) => `${r.showSlug} ${r.season}`;
+  for (const r of rows) {
+    if (r.provenance === "marthastewart-tv" || r.airPrecision !== "day" || !r.airDate || r.airDate.slice(8, 10) === "01") continue;
+    seasons.set(seasonOf(r), [...(seasons.get(seasonOf(r)) ?? []), r]);
+  }
+  const days = (a: string, b: string) => Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 86_400_000;
+  const out = new Set<string>();
+  for (const r of rows) {
+    if (r.provenance === "marthastewart-tv" || r.airPrecision !== "day" || r.airDate?.slice(8, 10) !== "01") continue;
+    if (isPlaceholder(r) || (r.confidence === "confirmed" && !r.singleSource) || FIRST_IS_THE_DAY.has(r.id)) continue;
+    const weekdaysOnly = r.showSlug === "martha-stewart-show" || (r.showSlug === "martha-stewart-living" && (r.season ?? 0) >= 5);
+    const weekend = [0, 6].includes(new Date(Date.parse(r.airDate.slice(0, 10))).getUTCDay());
+    const supported = (seasons.get(seasonOf(r)) ?? []).some(
+      (x) => r.episodeNumber !== null && x.episodeNumber !== null && Math.abs(x.episodeNumber - r.episodeNumber) <= NEARBY_NUMBERS && days(x.airDate!, r.airDate!) <= NEARBY_DAYS,
+    );
+    if ((weekdaysOnly && weekend) || !supported) out.add(r.id);
+  }
+  return out;
+}
+
 /** Grades a whole table at once: year-only dates, disputed numbers and untitled numbering are cross-row facts. */
-export function regradeAll(rows: GradeInput[]): { out: GradeOutput[]; disputes: string[][]; yearOnly: number } {
+export function regradeAll(rows: GradeInput[]): { out: GradeOutput[]; disputes: string[][]; yearOnly: number; monthOnly: number } {
   const placeholder = new Map(rows.map((r) => [r.id, isPlaceholder(r)]));
   const count = <T>(key: (r: GradeInput) => T | null) => {
     const m = new Map<string, GradeInput[]>();
@@ -155,6 +193,7 @@ export function regradeAll(rows: GradeInput[]): { out: GradeOutput[]; disputes: 
   const untitledDays = count((r) => (placeholder.get(r.id) && r.airDate ? `${r.showSlug} ${r.airDate.slice(0, 10)}` : null));
 
   const yearOnlyIds = new Set([...janFirst.values()].filter((g) => g.length > 1).flat().map((r) => r.id));
+  const monthOnly = new Set([...monthOnlyIds(rows)].filter((id) => !yearOnlyIds.has(id)));
   const disputes = [...codes.values()].filter((g) => g.length > 1).map((g) => g.map((r) => r.id).sort());
   const disputed = new Set(disputes.flat());
   const entry = new Map<string, { index: number; of: number }>();
@@ -175,9 +214,9 @@ export function regradeAll(rows: GradeInput[]): { out: GradeOutput[]; disputes: 
       synopsisGenerated: !ph && isGeneratedSynopsis(r.description),
       numberDisputed: disputed.has(r.id),
       title: ph ? untitledTitle(r.airDate, entry.get(r.id)) : ((fromVideo && programTitle(r.title)) || r.title),
-      description: ph ? null : cleanSynopsis(r.description),
-      airPrecision: yearOnly ? "year" : r.airPrecision,
+      description: ph ? null : (SYNOPSES[r.id] ?? cleanSynopsis(r.description)),
+      airPrecision: yearOnly ? "year" : monthOnly.has(r.id) ? "month" : r.airPrecision,
     };
   });
-  return { out, disputes, yearOnly: yearOnlyIds.size };
+  return { out, disputes, yearOnly: yearOnlyIds.size, monthOnly: monthOnly.size };
 }

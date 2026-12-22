@@ -30,7 +30,10 @@ describe.skipIf(!process.env.DB_TESTS)("against the database", () => {
   it("gives a full date only where the day is on record", async () => {
     const all = await json("/api/episodes/compact");
     const page = (await json("/api/episodes?show=martha-bakes&season=11")).episodes;
-    for (const e of [...all, ...page]) expect(e.air_date !== null).toBe(e.air_precision === "day");
+    for (const e of [...all, ...page]) {
+      expect(e.air_date !== null).toBe(e.air_precision === "day");
+      if (e.air_precision === "year") expect(e.air_month).toBeNull();
+    }
     expect(all.some((e: any) => e.air_precision === "year" && e.air_year)).toBe(true);
   });
   it("reads wildcards as text and a repeated topic once", async () => {
@@ -50,6 +53,19 @@ describe.skipIf(!process.env.DB_TESTS)("against the database", () => {
     const tag = first.headers.get("etag")!;
     expect((await app.request("/api/episodes?q=pie", { headers: { "If-None-Match": tag } })).status).toBe(304);
     expect((await app.request("/api/episodes?q=cake")).headers.get("etag")).not.toBe(tag);
+  });
+  it("sends the address of a removed person or place to the directory", async () => {
+    for (const [from, to] of [["/people/sean-conway", "/people"], ["/places/ft-sushi-101", "/places"]] as const) {
+      const r = await app.request(from);
+      expect([r.status, r.headers.get("location")]).toEqual([301, to]);
+    }
+    expect((await app.request("/places/nowhere-at-all")).status).toBe(404);
+  });
+  it("prints and publishes a month where the day is not on record", async () => {
+    const html = await (await app.request("/episodes/msl-s11e071")).text();
+    expect(html).toContain("October 2003");
+    expect(html).toContain('"datePublished":"2003-10"');
+    expect(html).not.toMatch(/October 1, 2003|2003-10-01/);
   });
   it("lists only pages worth finding in the sitemap", async () => {
     const xml = await (await app.request("/sitemap.xml")).text();

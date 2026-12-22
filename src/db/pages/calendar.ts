@@ -23,7 +23,7 @@ export type CalendarYear = {
   days: Map<string, EpisodeCardData[]>;
   /** Days that hold only untitled broadcasts placed by the season calendar. */
   untitled: Set<string>;
-  /** Titled episodes where only the year is on record. */
+  /** Titled episodes where only the month or the year is on record. */
   undated: EpisodeCardData[];
   shows: { slug: string; name: string; episodes: number }[];
 };

@@ -98,7 +98,7 @@ async function load(): Promise<Directory> {
       WHERE NOT is_placeholder
         AND (EXISTS (SELECT 1 FROM mst_episode_entities m WHERE m.episode_id = e.id)
           OR EXISTS (SELECT 1 FROM episode_guests g WHERE g.episode_id = e.id))
-      ORDER BY COALESCE(air_year, 0) DESC, (air_precision = 'day') DESC, air_date DESC NULLS LAST, id DESC`,
+      ORDER BY COALESCE(air_year, 0) DESC, (air_precision IN ('day', 'month')) DESC, air_date DESC NULLS LAST, id DESC`,
   ]);
 
   const people = new Map<string, Draft>();

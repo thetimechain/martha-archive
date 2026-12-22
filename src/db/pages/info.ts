@@ -119,7 +119,8 @@ export type Coverage = {
   known: number | null;
   titled: number;
   untitled: number;
-  yearOnly: number;
+  /** Known, with only the month or the year on record. */
+  noDay: number;
   /** Known, with a date worked out from the program code. */
   inferredDates: number;
   /** Known by a catalog number instead of a title. */
@@ -133,7 +134,7 @@ export async function fetchCoverage(): Promise<{ shows: Coverage[]; grades: { gr
       SELECT s.slug, s.name, s.total_episodes AS known,
         COUNT(*) FILTER (WHERE NOT e.is_placeholder)::int AS titled,
         COUNT(*) FILTER (WHERE e.is_placeholder)::int AS untitled,
-        COUNT(*) FILTER (WHERE NOT e.is_placeholder AND e.air_precision = 'year')::int AS "yearOnly",
+        COUNT(*) FILTER (WHERE NOT e.is_placeholder AND e.air_precision IN ('month', 'year'))::int AS "noDay",
         COUNT(*) FILTER (WHERE NOT e.is_placeholder AND e.grade = 'inferred')::int AS "inferredDates",
         COUNT(*) FILTER (WHERE NOT e.is_placeholder AND e.title ~ '^(MSL (Season|Episode) \\d+ Episode|Season \\d+, (program|episode)) ?\\w+$')::int AS numbered,
         COUNT(e.photo_url)::int AS photos

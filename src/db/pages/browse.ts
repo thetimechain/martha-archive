@@ -118,7 +118,7 @@ async function load(): Promise<Browse> {
       LEFT JOIN shows s ON s.slug = e.show_slug
       LEFT JOIN (SELECT vhx_id, max(description) AS description FROM mst_collection_items WHERE description ~ '\\S' GROUP BY vhx_id) r ON r.vhx_id = e.mst_vhx_id
       WHERE NOT e.is_placeholder
-      ORDER BY e.air_year DESC NULLS LAST, (e.air_precision = 'day') DESC NULLS LAST, e.air_date DESC NULLS LAST, e.id DESC`,
+      ORDER BY e.air_year DESC NULLS LAST, (e.air_precision IN ('day', 'month')) DESC NULLS LAST, e.air_date DESC NULLS LAST, e.id DESC`,
     sql<{ episode_id: string; value: string }[]>`
       SELECT episode_id, topic AS value FROM episode_topics
       UNION SELECT episode_id, theme FROM episode_themes
@@ -190,7 +190,8 @@ async function load(): Promise<Browse> {
   return { episodes, topics, bySlug, aliases, names: named, showNames: new Map(rows.map((r) => [r.show_slug, r.show_name ?? r.show_slug])), order: broadcastOrder(episodes) };
 }
 
-const dayOf = (e: IndexedEpisode) => (e.card.airPrecision === "day" ? (e.card.airDate ?? null) : null);
+/** What a season is sorted by. An episode known to the month stands at its start. */
+const dayOf = (e: IndexedEpisode) => (["day", "month"].includes(e.card.airPrecision ?? "") ? (e.card.airDate ?? null) : null);
 
 /** By season, then by date where every episode of the season has one, otherwise by number. Undated videos close their season. */
 function broadcastOrder(episodes: IndexedEpisode[]): Map<string, IndexedEpisode[]> {

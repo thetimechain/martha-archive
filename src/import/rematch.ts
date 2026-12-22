@@ -3,6 +3,7 @@
 import "dotenv/config";
 import type { TransactionSql } from "postgres";
 import { programTitle } from "../lib/honesty.js";
+import { MERGED_PLACES, REMOVED_PEOPLE, REMOVED_PLACES } from "../lib/merged-entities.js";
 import { MERGED_EPISODES } from "../lib/merged-episodes.js";
 import { MATCH } from "../lib/rundown.js";
 import { regrade } from "./regrade.js";
@@ -185,30 +186,6 @@ export function planRecords(plan: Pick<Plan, "matches">, videos: Video[]): NewRe
   return out;
 }
 
-/** Duplicate places, and the segments that name a real place: slug -> the slug kept. */
-export const PLACE_MERGES: Record<string, string> = {
-  "westport-connecticut": "westport-ct",
-  "city-bakery": "city-bakery-nyc",
-  "cake-cupcake-cafe": "cupcake-cafe",
-  "metropolitan-museum": "metropolitan-museum-of-art",
-  "nanz-hardware": "nanz-custom-hardware",
-  "field-trip-best-cellars": "best-cellars",
-  "ft-balthazar-dyk": "balthazar-restaurant",
-  "ft-balthazar-three-tier-seafood": "balthazar-restaurant",
-  "ft-bard-center-tour-of-ew-godwin": "bard-center",
-  "ft-deck-the-zoo": "bronx-zoo",
-  "ft-doughnuts-at-dreesens": "dreesens-donuts",
-  "ft-elias-corner-pit-stop": "elias-corner",
-  "ft-fresh-fish-at-milos": "estiatorio-milos",
-  "ft-grilling-fish-at-milos": "estiatorio-milos",
-  "ft-inside-the-russian-tea-room": "russian-tea-room",
-  "ft-interview-at-bard-center": "bard-center",
-  "ft-marble-house-embroidery": "marble-house",
-  "ft-martha-in-holland-parts-1-and-2": "holland",
-  "ft-rare-books-at-glen-horowitz": "glen-horowitz-bookseller",
-  "ft-vermeer-exhibit-at-metropolitan-museum-of-art": "metropolitan-museum-of-art",
-};
-
 /** Field-trip segments that are named after the place itself. Every other `ft-` entry is a segment title. */
 const FIELD_TRIP_PLACES = new Set([
   "ft-browne-trading-seafood",
@@ -254,7 +231,7 @@ export function resolveEntities(entities: Entity[]): Map<string, string | null> 
   const personByName = new Map<string, string>();
   const out = new Map<string, string | null>();
   for (const e of [...entities].sort((a, b) => (b.role?.length ?? 0) - (a.role?.length ?? 0) || a.slug.localeCompare(b.slug))) {
-    const target = PLACE_MERGES[e.slug];
+    const target = MERGED_PLACES[e.slug];
     if (NOT_ENTITIES.has(e.slug)) out.set(e.slug, null);
     else if (target && slugs.has(target)) out.set(e.slug, target);
     else if (e.slug.startsWith("ft-") && !FIELD_TRIP_PLACES.has(e.slug) && !e.role) out.set(e.slug, null);
@@ -267,6 +244,26 @@ export function resolveEntities(entities: Entity[]): Map<string, string | null> 
   return out;
 }
 
+const PLAYLIST = "collection:";
+/** How the listings name the people who have a playlist. */
+const NAMED: Record<string, RegExp> = {
+  "marc-morrone": /\bmorrone\b|\bask marc\b/i,
+  "mrs-kostyra": /\bkostyra\b/i,
+};
+
+export type Listing = { title: string | null; rundown: string | null; episodeTitle: string | null };
+
+/** Being in a person's playlist is not a credit. It becomes one when the video or its episode names them. */
+export function namedCredit(link: Link, listing: Listing): Link | null {
+  if (!link.source.startsWith(PLAYLIST)) return link;
+  const name = NAMED[link.entity_slug];
+  if (!name) return null;
+  if (listing.title && name.test(listing.title)) return { ...link, source: "video-title", context: listing.title };
+  const line = listing.rundown?.split(/\r?\n/).find((l) => name.test(l));
+  if (line) return { ...link, source: "rundown", context: line.trim() };
+  return listing.episodeTitle && name.test(listing.episodeTitle) ? { ...link, source: "episode-title", context: null } : null;
+}
+
 /** A credit belongs to the video it was read from, so it follows the video to its episode. */
 export function moveLinks(links: Link[], videoOf: Map<string, number>, plan: Pick<Plan, "matches">, entity: Map<string, string | null>): Link[] {
   const owner = new Map([...plan.matches].map(([id, m]) => [m.vhxId, id]));
@@ -276,8 +273,6 @@ export function moveLinks(links: Link[], videoOf: Map<string, number>, plan: Pic
     const video = videoOf.get(l.episode_id);
     const episode = video === undefined ? undefined : owner.get(video);
     if (!slug || !episode) continue;
-    // The shop is credited only because its owner has a playlist; no rundown names it.
-    if (slug === "parrots-of-the-world" && l.source.startsWith("collection:")) continue;
     const k = `${episode} ${slug}`;
     if (!out.has(k)) out.set(k, { ...l, episode_id: episode, entity_slug: slug });
   }
@@ -315,6 +310,8 @@ async function linkSummary(tx: TransactionSql) {
 export async function rematch(tx: TransactionSql) {
   const before = await fingerprint(tx);
   const countsBefore = await linkSummary(tx);
+  // First, so that a date known only to the month is not matched to the video of the 1st.
+  await regrade(tx);
 
   const stored = await tx<EpisodeRow[]>`
     SELECT id, provenance, season, episode_number, title, to_char(air_date, 'YYYY-MM-DD') AS air_date, air_precision, mst_vhx_id
@@ -362,8 +359,13 @@ export async function rematch(tx: TransactionSql) {
   const links = await tx<Link[]>`SELECT episode_id, entity_slug, source, context FROM mst_episode_entities ORDER BY id`;
   const entities = await tx<Entity[]>`SELECT slug, name, entity_type, role FROM mst_entities`;
   const resolved = resolveEntities(entities);
-  const moved = moveLinks(links, videoOf, plan, resolved);
-  check(moved.length >= links.length * 0.5, `credits would fall from ${links.length} to ${moved.length}`);
+  const titleOf = new Map(episodes.map((e) => [e.id, e.title]));
+  const followed = moveLinks(links, videoOf, plan, resolved);
+  check(followed.length >= links.length * 0.5, `credits would fall from ${links.length} to ${followed.length}`);
+  const moved = followed.flatMap((l) => {
+    const v = byId.get(matches.get(l.episode_id)!.vhxId);
+    return namedCredit(l, { title: v?.title ?? null, rundown: v?.rundown ?? null, episodeTitle: titleOf.get(l.episode_id) ?? null }) ?? [];
+  });
 
   const rows = episodes
     .filter((e) => !merged.has(e.id))
@@ -426,6 +428,13 @@ export async function rematch(tx: TransactionSql) {
 
   await regrade(tx);
 
+  const left = new Set((await tx<{ slug: string }[]>`SELECT slug FROM mst_entities`).map((e) => e.slug));
+  for (const e of entities) {
+    if (left.has(e.slug)) continue;
+    const redirects = e.entity_type === "person" ? REMOVED_PEOPLE.has(e.slug) : REMOVED_PLACES.has(e.slug) || left.has(MERGED_PLACES[e.slug] ?? "");
+    check(redirects, `the address of ${e.slug} has no redirect in src/lib/merged-entities.ts`);
+  }
+
   const gone = Object.keys(MERGED_EPISODES);
   const [state] = await tx<{ left: number; kept: number }[]>`
     SELECT (SELECT count(*)::int FROM episodes WHERE id = ANY(${gone})) AS left,
@@ -435,14 +444,14 @@ export async function rematch(tx: TransactionSql) {
 
   const after = await fingerprint(tx);
   const changed = TABLES.filter((t) => before[t] !== after[t]);
-  const creditsLost = links.filter((l) => resolved.get(l.entity_slug) && !moved.some((m) => m.source === l.source && m.context === l.context && m.entity_slug === resolved.get(l.entity_slug)));
+  const creditsLost = links.filter((l) => resolved.get(l.entity_slug) && !followed.some((m) => m.source === l.source && m.context === l.context && m.entity_slug === resolved.get(l.entity_slug)));
   const unowned = videos.filter((v) => videoCode(v.title, v.slug) && ![...matches.values()].some((m) => m.vhxId === v.vhx_id));
   if (changed.length) {
     await tx`
       INSERT INTO import_runs (finished_at, source_files, rows_per_table)
       VALUES (now(), ${tx.json(["rematch"])}, ${tx.json(await linkSummary(tx))})`;
   }
-  return { plan, countsBefore, countsAfter: await linkSummary(tx), changed, dated: dates.length, creditsLost, unowned, episodes, added };
+  return { plan, countsBefore, countsAfter: await linkSummary(tx), changed, dated: dates.length, creditsLost, playlistOnly: followed.length - moved.length, unowned, episodes, added };
 }
 
 class DryRun extends Error {}
@@ -460,6 +469,7 @@ async function main(apply: boolean) {
       console.log(`[rematch] video records merged into episodes: ${r.plan.merged.size}; dated from their code: ${r.dated}`);
       console.log(`[rematch] records added for programmes with no episode: ${r.added.length}; second uploads and clips left out: ${r.unowned.length} ${r.unowned.map((v) => v.slug).join(" ")}`);
       console.log(`[rematch] credits dropped with their video: ${r.creditsLost.length}`);
+      console.log(`[rematch] credits dropped because only a playlist gave them: ${r.playlistOnly}`);
       console.table(Object.fromEntries(Object.keys(r.countsBefore).map((k) => [k, { before: r.countsBefore[k], after: r.countsAfter[k] }])));
       console.log(r.changed.length ? `[rematch] changed: ${r.changed.join(", ")}` : "[rematch] nothing to change");
       if (!apply) throw new DryRun();

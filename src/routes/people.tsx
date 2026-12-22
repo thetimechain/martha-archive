@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { Layout } from "../views/components/Layout.js";
 import { PageHead } from "../views/components/Breadcrumbs.js";
 import { Appearances, CreditNote, DirectoryCard, DirectoryRow, Neighbours, SharedList, ShowLinks, episodesText } from "../views/components/Directory.js";
+import { REMOVED_PEOPLE } from "../lib/merged-entities.js";
 import { fetchDirectory, span, type Person } from "../db/pages/people.js";
 import { letterOf } from "../db/pages/directory-text.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
@@ -109,7 +110,7 @@ peopleRoute.get("/people/:slug", async (c) => {
   const slug = c.req.param("slug");
   const [directory, lastImport, counts] = await Promise.all([fetchDirectory(), fetchLastImport(), fetchRowCounts()]);
   const person = directory.person(slug);
-  if (!person) return c.notFound();
+  if (!person) return REMOVED_PEOPLE.has(slug) ? c.redirect("/people", 301) : c.notFound();
   if (person.slug !== slug) return c.redirect(`/people/${person.slug}`, 301);
 
   const at = directory.people.indexOf(person);

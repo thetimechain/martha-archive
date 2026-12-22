@@ -6,6 +6,7 @@ import {
   GRADE_TEXT,
   gradeOf,
   gradeText,
+  monthOnlyIds,
   isGeneratedSynopsis,
   isPersonFiledAsRecipe,
   isPlaceholder,
@@ -16,6 +17,8 @@ import {
   untitledTitle,
   type GradeInput,
 } from "../../src/lib/honesty.js";
+import { BIOGRAPHIES, LISTING_TYPOS, SYNOPSES } from "../../src/lib/reviewed-text.js";
+import { formatDate } from "../../src/views/components/EpisodeCard.js";
 
 const row = (o: Partial<GradeInput>): GradeInput => ({
   id: "x",
@@ -127,6 +130,36 @@ describe("records made from a video listing", () => {
   });
 });
 
+const MONTH_ONLY = [
+  "fmk-s04e41", "fmk-s04e80", "fmk-s06e16",
+  "msl-s05e150", "msl-s06e01", "msl-s07e01", "msl-s08e01", "msl-s09e01", "msl-s10e01", "msl-s10e064",
+  "msl-s11e024", "msl-s11e071", "msl-s11e075",
+  "mss-s03e060",
+];
+
+describe("a date on the 1st", () => {
+  const at = (id: string, episodeNumber: number, airDate: string, o: Partial<GradeInput> = {}) =>
+    row({ id, showSlug: "martha-stewart-show", title: "Pies", confidence: "partial", season: 3, episodeNumber, airDate, ...o });
+  const months = (...rows: GradeInput[]) => [...monthOnlyIds(rows)];
+
+  it("is the day when an episode numbered close by aired within two weeks", () => {
+    expect(months(at("first", 40, "2007-11-01"), at("near", 42, "2007-11-05"))).toEqual([]);
+    expect(months(at("first", 40, "2007-11-01"), at("near", 42, "2007-12-05"))).toEqual(["first"]);
+    expect(months(at("first", 40, "2007-11-01"), at("near", 60, "2007-11-05"))).toEqual(["first"]);
+    expect(months(at("first", 40, "2007-11-01"), at("another first", 41, "2007-11-01"))).toEqual(["first", "another first"]);
+  });
+  it("is the month on a weekend for a weekday show, whatever stands near it", () => {
+    expect(months(at("first", 60, "2007-12-01"), at("near", 61, "2007-12-04"))).toEqual(["first"]);
+    const weekly = { showSlug: "cooking-school" };
+    expect(months(at("first", 9, "2013-06-01", weekly), at("near", 10, "2013-06-08", weekly))).toEqual([]);
+  });
+  it("is the day when two sources agree, for a placeholder, and for a reviewed record", () => {
+    expect(months(at("first", 40, "2007-11-01", { confidence: "confirmed" }))).toEqual([]);
+    expect(months(at("first", 40, "2007-11-01", { tags: ["unconfirmed"] }))).toEqual([]);
+    expect(months(at("msl-s10e312", 312, "2003-04-01"))).toEqual([]);
+  });
+});
+
 describe("gradeText", () => {
   it("says a placeholder has no content on record, and a dated video only an inferred date", () => {
     expect(gradeText("inferred", true)).toMatch(/title, guests and content have not been found/);
@@ -167,9 +200,36 @@ describe("regrading the seed files", () => {
     expect(counts).toEqual({ confirmed: 239, single: 794, inferred: 1107, partial: 357 });
   });
 
+  it("knows which listings give only the month", () => {
+    expect(first.filter((o) => o.airPrecision === "month").map((o) => o.id).sort()).toEqual(MONTH_ONLY);
+  });
+
+  it("shows the reviewed synopses", () => {
+    for (const [id, text] of Object.entries(SYNOPSES)) expect(first.find((o) => o.id === id)?.description).toBe(text);
+  });
+
   it("gives the same result the second time", () => {
     // As regrade.ts does: titles and synopses are read from the originals, everything else from the last pass.
     const again = regradeAll(rows.map((r, i) => ({ ...r, tags: first[i]!.isPlaceholder ? r.tags.filter((t) => t === "unconfirmed") : r.tags }))).out;
     expect(again).toEqual(first);
+  });
+});
+
+describe("reviewed text", () => {
+  const source = readFileSync(new URL("../../data/marthastewart-tv/entities.json", import.meta.url), "utf8");
+
+  it("matches the entity file, which a new catalog is built from", () => {
+    const people = JSON.parse(source).people as { slug: string; role: string | null }[];
+    for (const [slug, text] of Object.entries(BIOGRAPHIES)) expect(people.find((p) => p.slug === slug)?.role).toBe(text);
+    for (const [listed] of LISTING_TYPOS) expect(source).not.toContain(listed);
+  });
+});
+
+describe("formatDate", () => {
+  it("prints as much of the date as is on record", () => {
+    expect(formatDate("2003-10-01", 2003, "day")).toBe("October 1, 2003");
+    expect(formatDate("2003-10-01", 2003, "month")).toBe("October 2003");
+    expect(formatDate("2003-01-01", 2003, "year")).toBe("2003");
+    expect(formatDate(null, 2003, "month")).toBe("2003");
   });
 });

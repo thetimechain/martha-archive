@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { regradeAll, type GradeInput } from "../lib/honesty.js";
+import { BIOGRAPHIES, LISTING_TYPOS } from "../lib/reviewed-text.js";
 import { parseAirDate } from "./normalize.js";
 
 type Pg = import("postgres").Sql | import("postgres").TransactionSql;
@@ -42,7 +43,7 @@ export async function regrade(pg: Pg) {
     tags: r.tags ?? [],
     provenance: r.provenance,
   }));
-  const { out, disputes, yearOnly } = regradeAll(input);
+  const { out, disputes, yearOnly, monthOnly } = regradeAll(input);
   const original = new Map(input.map((r) => [r.id, r]));
   const sourceTitle = out.map((o) => (o.title !== original.get(o.id)!.title ? original.get(o.id)!.title : ""));
   const sourceDescription = out.map((o) => (o.description !== original.get(o.id)!.description ? (original.get(o.id)!.description ?? "") : ""));
@@ -77,11 +78,18 @@ export async function regrade(pg: Pg) {
   await pg`DELETE FROM episode_topics WHERE episode_id IN (SELECT id FROM episodes WHERE is_placeholder)`;
   await pg`DELETE FROM episode_themes WHERE episode_id IN (SELECT id FROM episodes WHERE is_placeholder)`;
   await pg`DELETE FROM episode_tags WHERE tag <> 'unconfirmed' AND episode_id IN (SELECT id FROM episodes WHERE is_placeholder)`;
+  for (const [slug, text] of Object.entries(BIOGRAPHIES)) await pg`UPDATE mst_entities SET role = ${text} WHERE slug = ${slug} AND role IS DISTINCT FROM ${text}`;
+  for (const [listed, meant] of LISTING_TYPOS) {
+    const like = `%${listed}%`;
+    await pg`UPDATE mst_collection_items SET description = replace(description, ${listed}, ${meant}) WHERE description LIKE ${like}`;
+    await pg`UPDATE mst_entities SET name = replace(name, ${listed}, ${meant}) WHERE name LIKE ${like}`;
+    await pg`UPDATE mst_episode_entities SET context = replace(context, ${listed}, ${meant}) WHERE context LIKE ${like}`;
+  }
   const counts: Record<string, number> = {};
   for (const o of out) counts[o.grade] = (counts[o.grade] ?? 0) + 1;
-  console.log(`[regrade] ${out.length} rows: ${JSON.stringify(counts)}; year-only ${yearOnly}; generated synopses ${out.filter((o) => o.synopsisGenerated).length}`);
+  console.log(`[regrade] ${out.length} rows: ${JSON.stringify(counts)}; year-only ${yearOnly}; month-only ${monthOnly}; generated synopses ${out.filter((o) => o.synopsisGenerated).length}`);
   for (const ids of disputes) console.log(`[regrade] disputed episode number, both kept: ${ids.join(", ")}`);
-  return { counts, disputes, yearOnly };
+  return { counts, disputes, yearOnly, monthOnly };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

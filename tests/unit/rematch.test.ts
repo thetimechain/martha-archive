@@ -3,6 +3,7 @@ import {
   airCode,
   codeDate,
   moveLinks,
+  namedCredit,
   planMatches,
   planRecords,
   resolveEntities,
@@ -14,6 +15,7 @@ import {
   type Link,
   type Video,
 } from "../../src/import/rematch.js";
+import { MERGED_PLACES, REMOVED_PEOPLE, REMOVED_PLACES } from "../../src/lib/merged-entities.js";
 import { MERGED_EPISODES } from "../../src/lib/merged-episodes.js";
 
 const episode = (o: Partial<EpisodeRow>): EpisodeRow => ({
@@ -210,7 +212,6 @@ describe("people and places", () => {
       link({ episode_id: "other" }),
       link({ episode_id: "gone" }),
       link({ entity_slug: "ft-burgers" }),
-      link({ entity_slug: "parrots-of-the-world", source: "collection:petkeeping-1" }),
     ];
     const moved = moveLinks(links, videos, plan, entities);
     expect(moved).toEqual([
@@ -221,7 +222,36 @@ describe("people and places", () => {
   });
 });
 
+describe("namedCredit", () => {
+  const credit = (entity_slug: string, source = "collection:a-playlist"): Link => ({ episode_id: "e", entity_slug, source, context: "MSL Season 7 Episode 052V" });
+  const listing = { title: "MSL Season 7 Episode 052V", rundown: "- Omelets\n- Bird Breed - Finches", episodeTitle: "Omelets" };
+
+  it("drops a credit that only a playlist gives", () => {
+    expect(namedCredit(credit("marc-morrone"), listing)).toBeNull();
+    expect(namedCredit(credit("parrots-of-the-world"), { ...listing, title: "Parrots of the World" })).toBeNull();
+  });
+  it("keeps it, and says where the name is, when the video or the episode names the person", () => {
+    expect(namedCredit(credit("marc-morrone"), { ...listing, rundown: "- Omelets\n- Ask Marc - Dogs I " })).toMatchObject({ source: "rundown", context: "- Ask Marc - Dogs I" });
+    const title = "MSL Season 5 Episode 313V Babka with Mrs. Kostyra";
+    expect(namedCredit(credit("mrs-kostyra"), { ...listing, title })).toMatchObject({ source: "video-title", context: title });
+    expect(namedCredit(credit("mrs-kostyra"), { ...listing, episodeTitle: "Treats With Mrs Kostyra: Lardy Cake" })).toMatchObject({ source: "episode-title" });
+  });
+  it("leaves every other kind of credit alone", () => {
+    const l = credit("marc-morrone", "llm-segment");
+    expect(namedCredit(l, listing)).toBe(l);
+  });
+});
+
 describe("redirects", () => {
+  it("send each old place or person to one address that is still there", () => {
+    for (const [from, to] of Object.entries(MERGED_PLACES)) {
+      expect(MERGED_PLACES[to]).toBeUndefined();
+      expect(REMOVED_PLACES.has(from) || REMOVED_PLACES.has(to)).toBe(false);
+    }
+    expect(REMOVED_PLACES.size).toBe(102);
+    expect(REMOVED_PEOPLE.size).toBe(5);
+  });
+
   it("send 50 removed records to episodes that were not removed", () => {
     expect(Object.keys(MERGED_EPISODES)).toHaveLength(50);
     for (const [from, to] of Object.entries(MERGED_EPISODES)) {

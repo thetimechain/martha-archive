@@ -127,20 +127,20 @@ function scope(p: ArchiveQuery, { ids, topics }: Found, omit?: Omit) {
   return sql`${from} LEFT JOIN shows s ON s.slug = e.show_slug WHERE ${and(parts)}`;
 }
 
-/** Untitled broadcasts come last in every order. Within a year, exact dates come before year-only ones. */
+/** Untitled broadcasts come last in every order. Within a year, dates come before year-only ones. */
 function order(p: ArchiveQuery) {
   const number = sql`e.season DESC NULLS LAST, e.episode_number DESC NULLS LAST, e.id`;
   switch (p.sort) {
     case "best":
       return sql`hit.place`;
     case "date-asc":
-      return sql`e.is_placeholder, e.air_year NULLS LAST, (e.air_precision = 'day') DESC NULLS LAST, e.air_date NULLS LAST, e.season NULLS LAST, e.episode_number NULLS LAST, e.id`;
+      return sql`e.is_placeholder, e.air_year NULLS LAST, (e.air_precision IN ('day', 'month')) DESC NULLS LAST, e.air_date NULLS LAST, e.season NULLS LAST, e.episode_number NULLS LAST, e.id`;
     case "title":
       return sql`e.is_placeholder, ${folded(sql`e.title`)}, e.id`;
     case "show":
       return sql`e.is_placeholder, s.sort_order NULLS LAST, e.season NULLS LAST, e.episode_number NULLS LAST, e.air_date, e.id`;
     default:
-      return sql`e.is_placeholder, e.air_year DESC NULLS LAST, (e.air_precision = 'day') DESC NULLS LAST, e.air_date DESC NULLS LAST, ${number}`;
+      return sql`e.is_placeholder, e.air_year DESC NULLS LAST, (e.air_precision IN ('day', 'month')) DESC NULLS LAST, e.air_date DESC NULLS LAST, ${number}`;
   }
 }
 

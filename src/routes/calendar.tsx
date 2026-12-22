@@ -199,7 +199,7 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
   const summary = [
     placed.length > guessed ? `${episodesText(placed.length - guessed)} with a known broadcast day` : "",
     guessed ? `${guessed} with an inferred day` : "",
-    undated.length ? `${undated.length.toLocaleString("en-US")} with only the year on record` : "",
+    undated.length ? `${undated.length.toLocaleString("en-US")} without a known day` : "",
     untitled.size ? `${untitled.size} ${untitled.size === 1 ? "broadcast" : "broadcasts"} without a title` : "",
   ].filter(Boolean);
 
@@ -265,7 +265,7 @@ const YearView: FC<{ year: number; view: CalendarYear; heading: "h2" | "h3" }> =
         <section class="block">
           <div class="block__head">
             <H>Day not recorded</H>
-            <p class="block__note">{episodesText(undated.length)} from {year}, with only the year on record</p>
+            <p class="block__note">{episodesText(undated.length)} from {year}, with only the month or the year on record</p>
           </div>
           <ul class="ep-rows">
             {undated.slice(0, FIRST_UNDATED).map((e) => (

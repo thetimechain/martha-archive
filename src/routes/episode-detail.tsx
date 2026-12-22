@@ -7,7 +7,7 @@ import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
 import { fetchEpisodePage, type EpisodePage } from "../db/pages/episode.js";
 import { plural, type IndexedEpisode } from "../db/pages/browse.js";
 import { breadcrumbsJsonLd, canonical, siteHost, tvEpisodeJsonLd } from "../lib/seo.js";
-import { GRADE_LABEL, YEAR_ONLY_TEXT, gradeOf, gradeText } from "../lib/honesty.js";
+import { GRADE_LABEL, MONTH_ONLY_TEXT, YEAR_ONLY_TEXT, gradeOf, gradeText } from "../lib/honesty.js";
 import { MERGED_EPISODES } from "../lib/merged-episodes.js";
 
 export const episodeDetailRoute = new Hono();
@@ -106,6 +106,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
   const grade = ep.grade ?? gradeOf({ confidence: ep.confidence, singleSource: ep.single_source, isPlaceholder: ep.is_placeholder });
   const inferred = grade === "inferred";
   const yearOnly = ep.air_precision === "year";
+  const monthOnly = ep.air_precision === "month";
   const date = formatDate(ep.air_date, ep.air_year, ep.air_precision);
   const fromVideo = ep.provenance !== "seed";
   const numbered = ep.season !== null && ep.episode_number !== null && !ep.is_placeholder && !fromVideo;
@@ -178,7 +179,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
           id: ep.id,
           title: page.title,
           description,
-          air_date: yearOnly || inferred ? null : ep.air_date,
+          air_date: yearOnly || inferred ? null : monthOnly ? ep.air_date?.slice(0, 7) : ep.air_date,
           air_year: ep.air_year,
           season: ep.season,
           episode_number: numbered ? ep.episode_number : null,
@@ -212,6 +213,7 @@ episodeDetailRoute.get("/episodes/:id", async (c) => {
                 {inferred && ", inferred"}
               </p>
               {yearOnly && !fromVideo && <p class="episode__aside-note">{YEAR_ONLY_TEXT}</p>}
+              {monthOnly && <p class="episode__aside-note">{MONTH_ONLY_TEXT}</p>}
               {fromVideo && (
                 <p class="episode__aside-note">
                   {page.numberOnly ? "marthastewart.tv lists this program by number; its title is not on record. " : ""}

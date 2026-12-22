@@ -4,13 +4,13 @@
       "slug": "mrs-kostyra",
       "name": "Mrs. Kostyra",
       "kind": "family",
-      "role": "Martha's mother Martha Kostyra (née Ruszkowski, born 1914 Buffalo, died Nov 15 2007 Norwalk CT) — known as \"Big Martha\". Polish-American matriarch of the Kostyra clan. Featured on dozens of MSL TV cooking segments demonstrating Polish family recipes — pierogi, sauerbraten, chrusciki (bow-tie cookies), babka, kielbasa, lardy cake, stuffed cabbage, blueberry buckle. Martha dedicated her cookbooks Martha Stewart's Quick Cook (1983) and Martha Stewart's Pies & Tarts (1985) to her."
+      "role": "Martha Stewart's mother, Martha Kostyra, called Big Martha in the family. She was born in Buffalo, New York, in 1914, and died in 2007. On Martha Stewart Living she cooked family recipes with her daughter, among them pierogi, babka, chrusciki, stuffed cabbage and meatloaf. The program marked her birthday with an episode, and she was a guest on The Martha Stewart Show."
     },
     {
       "slug": "marc-morrone",
       "name": "Marc Morrone",
       "kind": "contributor",
-      "role": "Pet expert (born June 1 1960, the Bronx). Co-founded Parrots of the World pet shop in Rockville Centre, NY with Nick Guerra in 1978. Joined Martha Stewart Living TV in 1997 as resident pet expert; ran \"Ask Marc\", Bird Breed, Reptile Breed, Pocket Breed, Exotic Breed, Dog Breed segments. MSLO gave him his own spin-off Petkeeping with Marc Morrone (2003–2006). On-camera co-stars included Darwin (grey parrot), Harry (scarlet macaw), Coral Ann (cockatoo), Harvey (Flemish Giant rabbit), Splash (ferret), Emily (Burmese python). Memoir A Man for All Species (2010, foreword by Martha)."
+      "role": "Pet expert, born in the Bronx in 1960. He founded the Parrots of the World pet shop in Rockville Centre, New York, with Nick Guerra in 1978. On Martha Stewart Living he answered questions about dogs, cats, birds and rabbits in the segment Ask Marc. He was later the host of Petkeeping with Marc Morrone, and appeared on The Martha Stewart Show. His memoir, A Man for All Species, was published in 2010."
     },
     {
       "slug": "salli-lagrone",
@@ -1509,7 +1509,7 @@
     },
     {
       "slug": "corning-class-museum",
-      "name": "Corning Class Museum",
+      "name": "Corning Glass Museum",
       "kind": "museum",
       "role": null,
       "mentions": 1
@@ -7580,7 +7580,7 @@
       "slug": "corning-class-museum",
       "vhx_id": 350298,
       "source": "discovered-suffix",
-      "context": "Corning Class Museum"
+      "context": "Corning Glass Museum"
     },
     {
       "kind": "place",
