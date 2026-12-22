@@ -20,14 +20,21 @@ const VIDEOS = [
   { episode: "msl-s05e004", match: MATCH.airDate, rundown: "- Chocolate chips by hand\n- Drying hydrangeas Pt. 1\n- Drying hydrangeas Pt. 2" },
   { episode: "msl-s07e139", match: MATCH.airDateUnmatched, rundown: "- A rundown of some other program\n- Its second segment" },
   { episode: "msl-s07e020", match: MATCH.airDate, rundown: "- Okra for stamping\n- What parrots eat" },
-  { episode: "msl-s07e122", match: MATCH.airDate, rundown: "- Growing edamame POW\n- Folding a paper box\n- A visit to a pottery" },
+  { episode: "msl-s07e122", match: MATCH.airDate, rundown: "- Plant of the Week - Soybeans\n- Folding a paper box\n- A visit to a pottery" },
 ];
 
-// Programs known only from a video. The code gives the week and day, so the date is inferred.
-const VIDEO_ONLY = [
-  { id: "mst-msl9384v", title: "MSL Season 9 Episode 384V", episode_number: 384, air_date: "2002-05-23" },
-  { id: "mst-fixture-385", title: "MSL Season 9 Episode 385V", episode_number: 385, air_date: "2002-05-24" },
-];
+// Programs known only from a video: ten weeks of them. "384V" is week 38, day 4, which gives an inferred date.
+const VIDEO_ONLY = Array.from({ length: 50 }, (_, i) => {
+  const [week, day] = [29 + Math.floor(i / 5), (i % 5) + 1];
+  const airs = new Date(Date.UTC(2002, 4, 23 + (week - 38) * 7 + (day - 4)));
+  return {
+    id: `mst-msl9${week}${day}v`,
+    title: `MSL Season 9 Episode ${week}${day}V`,
+    episode_number: week * 10 + day,
+    air_date: airs.toISOString().slice(0, 10),
+    air_month: airs.getUTCMonth() + 1,
+  };
+});
 
 // The front page opens with one of these, chosen by season.
 const PICTURED = ["s01e04", "s02e12", "s03e07", "s03e24", "s04e01", "s04e18"].map((code) => `martha-stewart-living-${code}`);
@@ -51,7 +58,7 @@ const LINKS: Record<string, string[]> = {
 
 const COLLECTIONS = [
   { slug: "fixture-flowers", name: "Flowers, a test list", videos: [0, 1] },
-  { slug: "fixture-mixed", name: "Everything, a test list", videos: [0, 1, 2, 3] },
+  { slug: "fixture-mixed", name: "Everything, a test list", videos: [0, 1, 2, 3, 4] },
 ];
 
 const sql = postgres(url.href, { max: 1 });
@@ -70,7 +77,6 @@ try {
       show_name: "Martha Stewart Living",
       season: 9,
       air_year: 2002,
-      air_month: 5,
       air_precision: "day",
       confidence: "inferred",
       single_source: true,

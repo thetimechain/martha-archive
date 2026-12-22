@@ -5,6 +5,7 @@ import { EpisodeList } from "../views/components/EpisodeCard.js";
 import { Pagination } from "../views/components/Pagination.js";
 import { fetchLastImport, fetchRowCounts } from "../db/queries.js";
 import { fetchBrowse, plural, relatedTopics, topicGroups, years, type IndexedEpisode } from "../db/pages/browse.js";
+import { SUBJECTS } from "../db/pages/topic-text.js";
 import { breadcrumbsJsonLd, canonical, collectionPageJsonLd, itemListJsonLd, siteHost } from "../lib/seo.js";
 import { parsePage } from "../lib/params.js";
 import { calcLastPage } from "../lib/query.js";
@@ -12,6 +13,13 @@ import { calcLastPage } from "../lib/query.js";
 export const topicsRoute = new Hono();
 
 const PAGE_SIZE = 24;
+
+/** The subjects with an introduction of their own. */
+export const TOPICS = SUBJECTS.filter((s) => s.intro).map((s) => ({ slug: s.slug, h1: s.h1, metaDescription: s.intro! }));
+
+export function getAllTopicSlugs(): string[] {
+  return TOPICS.map((t) => t.slug);
+}
 
 /** Shown with a photograph at the top of the index, each chosen by eye. */
 const PICTURED: [string, string][] = [
