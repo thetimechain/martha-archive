@@ -1,31 +1,30 @@
 import { Hono } from "hono";
 import { sql } from "../db/client.js";
 import { fetchDirectory } from "../db/pages/people.js";
-import { fetchShows, fetchLastImport, fetchCalendarYearsAvailable, fetchRowCounts } from "../db/queries.js";
+import { fetchHomeCounts } from "../db/pages/archive.js";
+import { fetchBrowse, fetchCollections, fetchShowSummaries, fetchTopicSlugs } from "../db/pages/browse.js";
+import { fetchCalendarYearsAvailable, fetchLastImport, fetchShows } from "../db/queries.js";
 import { siteHost } from "../lib/seo.js";
-import { getAllTopicSlugs, TOPICS } from "./topics.js";
 
 export const sitemapRoute = new Hono();
 
-const PAGES = ["/", "/episodes", "/people", "/guests", "/places", "/places/map", "/topics", "/collections", "/facts", "/gaps", "/about/shorthand", "/design-system"];
-
-// Vimeo's per-account lists, which /collections leaves out too.
-const ACCOUNT_LISTS = ["continue-watching", "my-list", "carousel"];
+const PAGES = ["/", "/episodes", "/people", "/places", "/places/map", "/shows", "/topics", "/collections", "/facts", "/gaps", "/about/shorthand", "/design-system"];
 
 /** Every page worth finding. Untitled placeholders and redirects are left out. */
 sitemapRoute.get("/sitemap.xml", async (c) => {
   const base = siteHost();
-  const [shows, years, lastImport, episodes, directory, collections] = await Promise.all([
+  const [shows, years, lastImport, episodes, directory, topics, collections] = await Promise.all([
     fetchShows(),
     fetchCalendarYearsAvailable(),
     fetchLastImport(),
     sql<{ id: string }[]>`SELECT id FROM episodes WHERE NOT is_placeholder ORDER BY id`,
     fetchDirectory(),
-    sql<{ slug: string }[]>`SELECT slug FROM mst_collections WHERE slug <> ALL(${ACCOUNT_LISTS}) ORDER BY sort_order`,
+    fetchTopicSlugs(),
+    fetchCollections(),
   ]);
   const paths = [
     ...PAGES,
-    ...getAllTopicSlugs().map((slug) => `/topics/${slug}`),
+    ...topics.map((slug) => `/topics/${slug}`),
     ...shows.map((s) => `/shows/${s.slug}`),
     ...years.map((y) => `/calendar/${y}`),
     ...collections.map((s) => `/collections/${s.slug}`),
@@ -107,71 +106,51 @@ sitemapRoute.get("/robots.txt", (c) => {
   return c.body(body + "\n");
 });
 
-// ── /llms.txt ── proposed standard for LLM-friendly site summaries.
-// Adoption isn't universal yet but the file is cheap to maintain and the
-// upside if Anthropic/OpenAI/Google start honouring it is large.
+// A summary for language models, after llmstxt.org.
 sitemapRoute.get("/llms.txt", async (c) => {
   const base = siteHost();
-  const [shows, lastImport, counts] = await Promise.all([
-    fetchShows(),
-    fetchLastImport(),
-    fetchRowCounts(),
-  ]);
-  const lastmod = lastImport?.finishedAt?.toISOString().slice(0, 10) ?? "current";
-  const episodeCount = counts.episodes ?? 2842;
-
-  const showLines = shows
-    .map((s) => `- [${s.name}](${base}/shows/${s.slug}): ${s.yearsLabel ?? ""} · ${s.documented ?? 0} episodes`)
-    .join("\n");
-
-  const topicLines = TOPICS.map((t) => `- [${t.h1}](${base}/topics/${t.slug}): ${t.metaDescription}`).join("\n");
+  const [shows, home, browse, lastImport] = await Promise.all([fetchShowSummaries(), fetchHomeCounts(), fetchBrowse(), fetchLastImport()]);
+  const n = (count: number) => count.toLocaleString("en-US");
+  const updated = lastImport?.finishedAt ? ` Last updated ${lastImport.finishedAt.toISOString().slice(0, 10)}.` : "";
 
   const body = `# Martha: An Archive
 
-> A complete, non-commercial reference index of every Martha Stewart television
-> episode aired 1993–${new Date().getFullYear()}. ${episodeCount.toLocaleString()} episodes across
-> twelve programs, with recipes, guests, topics, tags, and episode descriptions
-> drawn from the original broadcast records and marthastewart.tv.
+> A non-commercial index of Martha Stewart's television work: ${n(home.titled)}
+> episodes from ${home.shows} shows, ${home.first} to ${home.last}, with their guests, recipes,
+> subjects and sources.
 
-This site is server-rendered HTML and can be ingested cleanly by LLMs and
-search crawlers. We welcome citation. Last updated: ${lastmod}.
+Every page is plain HTML. Citation is welcome.${updated}
 
-## Programs
+Each record is graded. "Confirmed" means two or more independent sources, "One listing"
+means one, "Partial" means the details may be incomplete, and "Date inferred" means the
+date was worked out and no listing states it. Untitled broadcasts are kept as entries, but
+nothing is known about their content. Please do not cite them as episodes.
 
-${showLines}
+## Shows
 
-## Topic landing pages
+${shows.map((s) => `- [${s.name}](${base}/shows/${s.slug})`).join("\n")}
 
-${topicLines}
+## Topics
 
-## Hub pages
+${browse.topics.map((t) => `- [${t.label}](${base}/topics/${t.slug}): ${n(t.episodes.length)} episodes`).join("\n")}
 
-- [Episode archive](${base}/episodes): all ${episodeCount.toLocaleString()} episodes, filterable by show, season, year, guest, tag, topic
-- [People](${base}/people): named contributors, chefs, family, and recurring on-camera guests of Martha Stewart Living Television (e.g. Marc Morrone, Mrs. Kostyra, Salli LaGrone, Rick Bayless, Eric Ripert, Anne Willan, Hannah Milman, Todd English, Lord Wedgwood)
-- [Places](${base}/places): every farm, bakery, museum, gallery, garden, and field-trip destination featured on Martha Stewart Living (e.g. Murray McMurray Hatchery, Balthazar Bakery, Peckerwood Gardens, Wave Hill, Shelburne Museum, Turkey Hill, Skylands)
-- [Guest index](${base}/guests): every celebrity, chef, and figure who appeared on a Martha program (across all twelve shows)
-- [Collections](${base}/collections): themed playlists mirrored from marthastewart.tv
-- [Topics](${base}/topics): twenty curated topic indexes
-- [Calendar](${base}/calendar): on-air anniversaries by year
+## Indexes
 
-## API
+- [Episodes](${base}/episodes): search, and filter by show, season, year, topic and grade
+- [People](${base}/people): guests, contributors, chefs and family
+- [Places](${base}/places): gardens, shops, museums, farms and towns
+- [Collections](${base}/collections): playlists from marthastewart.tv
+- [Calendar](${base}/calendar): episodes by broadcast day
+- [What is missing](${base}/gaps): what the archive does not know
 
-- ${base}/api/episodes — paginated JSON of all episodes with facets
-- ${base}/api/episodes/compact — single gzipped payload of every episode, used by the mobile SPA
-- ${base}/sitemap.xml — full URL index
-- ${base}/robots.txt — crawler policy (open to all major AI bots)
+## Data
 
-## Provenance
+- ${base}/api/episodes: JSON, by page, with the same filters as the episode list
+- ${base}/api/episodes/compact: every episode in one JSON file
+- ${base}/sitemap.xml: every page
+- https://github.com/thetimechain/martha-archive: the source
 
-Source data is in github.com/thetimechain/martha-archive. The episode set was
-assembled from broadcast schedules, marthastewart.tv, network programming
-records, and TheTVDB. Each episode page links back to its sources.
-
-## License
-
-The site is non-commercial and educational. Episode metadata is factual
-information about broadcast programming. Photographs and video thumbnails
-remain the property of their respective rights holders.
+Photographs belong to their owners.
 `;
   c.header("Content-Type", "text/plain; charset=utf-8");
   c.header("Cache-Control", "public, max-age=3600");

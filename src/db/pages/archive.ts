@@ -2,7 +2,7 @@
 import { LRUCache } from "lru-cache";
 import { sql } from "../client.js";
 import type { EpisodeRow } from "../queries.js";
-import { GRADES, type Grade } from "../../lib/honesty.js";
+import { GRADES } from "../../lib/honesty.js";
 import { likeContains } from "../../lib/params.js";
 import { MAY_SHOW_RUNDOWN_SQL, mayShowRundown, rundownSegments } from "../../lib/rundown.js";
 import { fetchBrowse, plainTitle, realSynopsis, type Topic } from "./browse.js";

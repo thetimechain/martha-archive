@@ -7,36 +7,17 @@ vi.hoisted(() => {
 const { app } = await import("../../src/app.js");
 const { sql, migrationClient } = await import("../../src/db/client.js");
 const { runImport } = await import("../../src/import/run.js");
-const { mergePeople } = await import("../../src/db/queries.js");
 
 const json = async (path: string) => (await (await app.request(path)).json()) as any;
-
-describe("mergePeople", () => {
-  it("counts an episode found in both sources once, and matches a guest by slugified name", () => {
-    const [p, ...rest] = mergePeople(
-      [{ slug: "conan-obrien", name: "Conan O'Brien", kind: "guest", role: null, episodes: ["a", "b"], shows: ["x"] }],
-      [{ name: "Conan O’Brien", role: "comedian", episodes: ["b", "c"], shows: ["y"] }],
-    );
-    expect(rest).toEqual([]);
-    expect(p).toMatchObject({ slug: "conan-obrien", total: 3, mst_count: 2, guest_count: 2, shows: ["x", "y"], role: "comedian" });
-  });
-  it("folds an alias into the person it names", () => {
-    const people = mergePeople(
-      [
-        { slug: "martha-kostyra", name: "Martha Kostyra", kind: "family", role: null, episodes: ["b"], shows: [] },
-        { slug: "mrs-kostyra", name: "Mrs. Kostyra", kind: "family", role: null, episodes: ["a"], shows: [] },
-      ],
-      [],
-    );
-    expect(people).toMatchObject([{ slug: "mrs-kostyra", name: "Mrs. Kostyra", total: 2 }]);
-  });
-});
 
 describe.skipIf(!process.env.DB_TESTS)("against the database", () => {
   let pg: ReturnType<typeof migrationClient>;
   beforeAll(() => void (pg = migrationClient()));
   afterAll(() => Promise.all([pg.end(), sql.end()]));
 
+  it("answers a filtered page as the first query on a new connection", async () => {
+    expect((await app.request("/episodes?show=martha-bakes&topic=baking")).status).toBe(200);
+  });
   it("filters and counts by grade", async () => {
     const facet = (await json("/api/episodes")).facets.confidences as { value: string; count: number }[];
     expect(facet.map((f) => f.value)).toEqual(["confirmed", "single", "partial", "inferred"]);
